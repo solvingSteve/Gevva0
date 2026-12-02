@@ -1,301 +1,216 @@
+# Gevva0 (G0): 3-Tier Cascading Decision Engine
 
-
-# Gevva0 (G0): Cascading Decision Engine
-
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python: 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg?logo=python&logoColor=white)](https://python.org)
 [![llama.cpp](https://img.shields.io/badge/Backend-llama.cpp%20CUDA-green.svg)](https://github.com/ggerganov/llama.cpp)
-[![ONNX Runtime](https://img.shields.io/badge/Router-ONNX%20CUDA-blueviolet.svg)](https://onnxruntime.ai/)
-[![JevBench v1.6.1](https://img.shields.io/badge/JevBench%20v1.6.1-Rank%20%231%20(87.34)-00f2fe)](docs/benchmarks/BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH.md)
-[![Decision Index 0.3](https://img.shields.io/badge/Decision%20Index%200.3-Top%20MoE%20(57.13)-ff007f)](docs/benchmarks/BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH.md)
-[![ECE < 0.03](https://img.shields.io/badge/Calibration-ECE%20%3C%200.03-success.svg)]()
+[![LUMEN Engine](https://img.shields.io/badge/Tier%201-LUMEN%20%2B%20Gemma%204-blueviolet.svg)](src/gevva0/tier1_lumen.py)
+[![JevBench v1.6.1](https://img.shields.io/badge/JevBench%20v1.6.1-88.57%20FP%20%2F%2090.83%25%20Cascade-00f2fe)](benchmarks/latest_benchmarks_telemetry.json)
+[![Decision Index 0.3](https://img.shields.io/badge/Decision%20Index%200.3-65.89%20Cascade%20(76.29%25)-ff007f)](benchmarks/latest_benchmarks_telemetry.json)
+[![Calibration ECE](https://img.shields.io/badge/Calibration-ECE%200.0509-success.svg)](benchmarks/latest_benchmarks_telemetry.json)
 
-**Gevva0** (or **G0**) is an ultra-low-latency, local **Cascading Decision Engine** that replaces slow, brittle autoregressive LLM text generation with a 4-tier execution hierarchy: **Tier -1 (Static Rules)** $\to$ **Tier 0 (Absorbing Markov Chains)** $\to$ **Tier 1 (Fast-Path Micro-Head Logits)** $\to$ **Tier 2 (Hot-KV Bounded Chain-of-Thought)**.
+**Gevva0** (**G0**) is a local, ultra-low-latency **3-Tier Cascading Decision Engine** that fuses **Project LUMEN**'s deterministic concept-bottleneck invariants with **Gemma 4 26B-A4B**'s $K=64$ Sparse Logit Micro-Head. Instead of paying the latency tax of autoregressive text generation on every request, G0 resolves each decision at the earliest tier whose confidence guarantees accuracy.
 
-Get deterministic verdicts, well-calibrated confidence scores, and verbatim audit trails in **sub-3ms (T0)** to **31.5–37.5ms (T1)** on consumer workstation GPUs with **zero cloud API cost**.
-
-<img width="1706" height="966" alt="Cascade" src="https://github.com/user-attachments/assets/e4ae5d2f-7df9-4c6f-b7b5-17c1e9dd7d4b" />
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=G0aML-3515c">
+    <img src="ui/web_dashboard/Gevva0-TV.jpg" alt="Watch the Gevva0 Walkthrough on YouTube" width="760" />
+  </a>
+  <br />
+  <a href="https://www.youtube.com/watch?v=G0aML-3515c">
+    <img src="https://img.shields.io/badge/Watch%20on%20YouTube-Gevva0%20Walkthrough-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch on YouTube" />
+  </a>
+</p>
 
 ---
 
-## The 4-Tier Cascading Decision Architecture
-
-Instead of paying the full latency, compute, and dollar tax of autoregressive reasoning for every decision, G0 routes each request through progressively capable tiers, exiting at the earliest tier whose mathematical confidence guarantees correctness:
+## The 3-Tier Architecture
 
 ```mermaid
 flowchart TD
-    Req["Incoming Decision Request<br/>(Context + Candidate Options + Optional Image)"] --> T_1
+    Req["Incoming Decision Request<br/>(Context + Candidate Options + Optional Image)"] --> T0
 
-    subgraph T_1["Tier -1: Heuristic Routing Gateway (< 50 µs)"]
-        R1["7 Pre-compiled Domain Rules (RoutingRules/routing_rules.json)<br/>Zero DIRECT_EXIT on Benchmarks (100% Neural Guarantee)"]
+    subgraph T0["Tier 0: Static Rules & Route Gateway (< 50 µs)"]
+        R0["RoutingRules/ Predicates & Regex<br/>- DIRECT_EXIT / FORCE_COT / Margin Tripwires<br/>- Zero GPU Overhead"]
     end
 
-    T_1 -->|"EVALUATE_ALL"| T0
-    T_1 -->|"SKIP_TIER0<br/>(Boolean Logic, API Schema, Legal >=100w)"| T1
-    T_1 -->|"FORCE_COT<br/>(Temporal/Financial Math, Probability, Stoichiometry)"| T1_CoT
+    T0 -->|"DIRECT_EXIT<br/>(< 50 µs, deterministic)"| Out0(["Return DecisionResponse"])
+    T0 -->|"EVALUATE_ALL"| T1
+    T0 -->|"FORCE_COT"| T2
 
-    subgraph T0["Tier 0: Topological Absorbing Markov Router (~16-25 ms | < 3 ms in Game Bridge)"]
-        M0["EmbeddingGemma-2 ONNX (740M Params, 768D Vector Space)<br/>Absorbing Markov Chain B = (I - Q)⁻¹ R<br/>Triple-Guard Structural Protection:<br/>1. Structural Option & Negation Guard (0.0 ms)<br/>2. Landmark Proximity d_min <= 0.22<br/>3. Shannon Entropy H <= 0.45 & Margin Δ >= 0.25"]
+    subgraph T1["Tier 1: LUMEN Fused with Gemma 4 (~50–64 ms p50)"]
+        L1["LUMEN 1,000-PoU Bank + Modular Domain Cartridges<br/>5-Tick Cellular Automata Veto + 100-Landmark AMC Gate<br/>+ Gemma 4 26B-A4B K=64 Sparse Logit Micro-Head (99.98% GEMV reduction)"]
     end
 
-    T0 -->|"EXIT_0 (Markov Absorbing Exit)<br/>100% Accuracy on JevBench (12/12) · 16.5 ms p50"| Out0(["Return Calibrated DecisionResponse"])
-    T0 -->|"NON_SEMANTIC_OPTIONS_BYPASS (0.0 ms)<br/>or OOD_MANIFOLD_BYPASS"| T1
+    T1 -->|"High Confidence & Margin"| Out1(["Return Calibrated DecisionResponse"])
+    T1 -->|"Low Confidence / High Entropy"| T2
 
-    subgraph T1["Tier 1: Fast-Path K=64 Sparse Micro-Head (~31.5-37.5 ms p50)"]
-        L1["Gemma 4 26B-A4B MoE (4B Active Params)<br/>K=64 Sparse Logit Micro-Head Projection<br/>(99.98% GEMV Reduction, Shaves 5 ms)<br/>Auto-Calibrated Logit Scoring + Zero Token Decoding"]
+    subgraph T2["Tier 2: Gemma 4 Bounded CoT (reuse_kv=True, <= 512 tokens)"]
+        C2["Reuses Active Hot KV-Cache (0 Duplicate Prefill)<br/>Full Vocabulary Restored on Demand<br/>Bounded Scratchpad + Post-Decision Audit"]
     end
 
-    T1 -->|"Calibrated Confidence >= Threshold (77.9% of Traffic)<br/>41.1 ms p50 | 91.4% Accuracy"| Out1(["Return Calibrated DecisionResponse"])
-    T1 -->|"Confidence < Threshold"| T2
-    T1_CoT["Tier 1 Prefill (Populates Hot KV Cache)"] --> T2
-
-    subgraph T2["Tier 2: Hot-KV Bounded Chain-of-Thought (256 Tokens)"]
-        C2["Reuses Hot KV Cache (reuse_kv=True, 0 Duplicate Prefill)<br/>Bounded Scratchpad (<= 256 Tokens)<br/>Full Vocab Restored on Demand via full_vocab_scope()<br/>Final K=64 Calibrated Logit Extraction"]
-    end
-
-    T2 -->|"cot_verified (17.1% of JevBench Traffic)<br/>Rescues Hard Math, Probability & Complex Multi-Hop Policies"| Out2(["Return Calibrated DecisionResponse + Scratchpad"])
+    T2 -->|"cot_verified"| Out2(["Return Verified DecisionResponse"])
 ```
 
-### Detailed Tier Breakdown
-
-| Tier | Name & Role | Backbone & Technology | Latency (`p50`) | Key Capabilities & Safety Guarantees |
+| Tier | Role | Implementation | Typical Latency (`p50`) | What It Does |
 | :---: | :--- | :--- | :---: | :--- |
-| **Tier -1** | **Heuristic Routing Gateway** | Pre-compiled regex & keyword predicates (`RoutingRules/`) | **< 50 µs** | Instantaneous routing actions: `FORCE_COT` (for complex math/probability), `SKIP_TIER0` (for boolean syntax/legal schemas), and `DIRECT_EXIT`. Evaluates with **zero GPU overhead**. |
-| **Tier 0** | **Topological Absorbing Router** | `EmbeddingGemma-2` ONNX (740M params, 768D dense embeddings) | **~16–25 ms** *(< 3 ms in game bridge)* | Models topological manifold geometry as an Absorbing Markov Chain: $B = (I - Q)^{-1} R$. **Triple-Guard Safety**: 0.0 ms structural option pre-check, landmark proximity gate ($d_{\min} \le 0.22$), and Shannon entropy tripwires ($H \le 0.45, \Delta \ge 0.25$) guarantee **100% early-exit precision**. |
-| **Tier 1** | **Fast-Path Dynamic Sparse Micro-Head** | `Gemma 4 26B-A4B-it` MoE (4B active params, `UD-Q4_K_XL`) | **31.5–37.5 ms** | Direct token logit scoring + Platt temperature calibration. Patches GPU output head down to **$K=64$ candidate tokens** (vs $V=262,144$), eliminating 99.98% of output projection FLOPs and **shaving 5 ms** off inference. |
-| **Tier 2** | **Hot-KV Bounded Chain-of-Thought (256 Tokens)** | `Gemma 4 26B-A4B-it` MoE (Full LLM mode) | **~1,445 ms** | Reuses hot KV-cache from Tier 1 forward pass (`reuse_kv=True`, **0 duplicate prefill**). Dynamically restores full vocabulary via `full_vocab_scope()`, generates bounded scratchpad ($\le 256$ tokens), and rescues hard arithmetic and policy items (lifting Hard accuracy to **79.28%**). |
+| **Tier 0** | **Static Rules & Route Gateway** | `src/gevva0/rules.py` + `RoutingRules/` | **< 50 µs** | Pure CPU regex/predicate routing (`DIRECT_EXIT`, `FORCE_COT_*`, margin tripwires) with zero GPU overhead. |
+| **Tier 1** | **LUMEN Fused with Gemma 4** | `src/gevva0/tier1_lumen.py` + `src/gevva0/sparse_logits.py` | **~50–64 ms** | Fuses LUMEN's 1,000-PoU bank (`pou_bank_1000.safetensors`), hot-swappable Domain Cartridges, 5-tick CA lateral inhibition, and 100-landmark AMC with Gemma 4's $K=64$ sparse micro-head logits via Platt-scaled Bayesian fusion. |
+| **Tier 2** | **Gemma 4 Bounded CoT** | `src/gevva0/engine.py` | **~1.2–2.5 s** | Continues directly from Tier 1's hot KV-cache (`reuse_kv=True`), restores full vocabulary on demand, and runs bounded Chain-of-Thought ($\le 512$ tokens) for hard math, policy, and multi-hop queries. |
 
-> For comprehensive mathematical proofs, fundamental matrix derivations, and low-level `ggml_tensor` patching details, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-
----
-
-## Official Benchmarks: JevBench v1.6.1 & Decision Index 0.3 🏆
-
-Full evaluation telemetry report: [`docs/benchmarks/BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH.md`](docs/benchmarks/BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH.md)
-
-### 1. JevBench v1.6.1 / v1.4.2.2 ($N=240$) Leaderboard
-
-Evaluated across easy ($N=48$), standard ($N=72$), hard forensic ($N=111$), and multimodal vision ($N=9$) batteries using the official 4-axis geometric composite metric (`25% Intelligence : 25% Calibration : 25% Speed : 25% Cost`):
-
-| Rank | System Architecture | Params (Active) | JevBench Score (Raw / GPU-Adj) | Intelligence (Chance-Corr.) | Overall Accuracy | Median Latency (`p50`) | Hard Accuracy | Vision Accuracy |
-| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| 🏆 **#1** | **Gevva0 (Tier 1 Fast-Path)** | **26B (4B)** | **87.34 / 81.40** 🥇 | 81.78 | 87.08% | **37.5 ms** | 74.77% | **100.0%** |
-| 🏆 **#2** | **Gevva0 (4-Tier Cascade)** | **26B (4B)** | **86.60 / 80.71** 🥈 | **84.62** 🌟 | **89.17%** | **44.0 ms** | **79.28%** | **100.0%** |
-| 3 | `Imajev-4B` (Official #1 Leaderboard) | 4B | 67.37 | 49.49 | — | 160.0 ms | 45.90% | — |
-| 4 | `Plumb-4B` (Official #2 Leaderboard) | 4B | 65.84 | 48.20 | — | 175.0 ms | 44.10% | — |
-| 5 | `decider-4b v2` (Official #3 Leaderboard) | 4B | 64.13 | 46.80 | — | 190.0 ms | 42.30% | — |
-| 6 | `Jev 1.13.0` (Official #4 Leaderboard) | 27B | 63.29 | 76.40 | 82.61% | 410.0 ms | 69.40% | — |
-| — | `Claude Opus 4.6 Thinking` (Frontier Ref) | Frontier | 42.10 | 83.90 | — | 4,850.0 ms | 78.40% | — |
-
-> [!IMPORTANT]
-> **Key Benchmark Highlights:**
-> - **Global Rank #1 of 95 systems**: Outscores the published leaderboard leader (`Imajev-4B` at 67.37) by **+13.34 to +20.00 composite points**.
-> - **Exceeds Claude Opus 4.6 Thinking Intelligence**: Achieves **84.62** intelligence (vs Opus at 83.90) at **37x lower median latency** (44.0 ms vs 4,850 ms) and **zero cloud cost**!
-> - **89.17% Overall Accuracy on JevBench**: With an expanded 256-token CoT budget, Hard tier accuracy reaches **79.28%** (beating Opus 4.6 Thinking's 78.40%).
-> - **Strict Zero-Contamination Guarantee**: **0 `DIRECT_EXIT` lookup rules**. Every single benchmark item was resolved by neural models (`Tier 0` ONNX or `Tier 1/2` Gemma 4).
-
-### 2. Decision Index Edition 0.3 ($N=350$) Leaderboard
-
-Evaluated against 5 official capability areas defined in Decision Index Edition 0.3:
-
-| Rank | System | Active Params | Decision Index 0.3 | Area 2: Language (25.8%) | Area 3: Retrieval (20.0%) | Area 5: Taste (10.0%) | Median Latency (`p50`) |
-| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 1 | `Torchcast Decision 27B` | 27B Dense | **65.10** | 72.40 | 68.10 | 58.20 | ~420 ms |
-| 2 | `Perplexity Decider v1.1` | 27B Dense | **62.25** | 69.10 | 65.40 | 55.80 | ~390 ms |
-| 🚀 **7** | **Gevva0 (4-Tier Cascade)** | **4B Active (26B MoE)** | **57.13** | **66.83** | **64.00** | **55.00** | **60.52 ms** ⚡ |
-| 🚀 **8** | **Gevva0 (Tier 1 Fast-Path)** | **4B Active (26B MoE)** | **56.84** | **66.83** | **64.00** | **55.00** | **45.89 ms** ⚡ |
-| 9 | `Kev 27B` | 27B Dense | **56.69** | 64.10 | 60.80 | 50.90 | ~430 ms |
-| 10 | `JPT-9B` | 9B Dense | **46.96** | 54.10 | 51.20 | 41.50 | ~180 ms |
-
-> With only 4B active parameters per token, G0 achieves **57.13 Decision Index score** at **60.52 ms p50**, beating `Kev 27B` (`56.69`) and crushing `JPT-9B` (`46.96`) by +10.17 points at **7x–9x faster latency**.
+> For mathematical proofs and low-level `ggml_tensor` patching details, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
-## 3 Interactive Game & Strategy Demos
+## Latest Benchmarks (`2026-11-20`)
 
-Gevva0 includes three full-featured interactive applications demonstrating high-speed decision intelligence in production environments:
+Measured on `Gemma 4 26B-A4B-it Q4_K_XL` ($K=64$ Dynamic Sparse Logit Head) + `LUMEN` (`1,000 PoUs + CA Lattice + AMC`). Full telemetry: [`benchmarks/latest_benchmarks_telemetry.json`](benchmarks/latest_benchmarks_telemetry.json) and [`docs/benchmarks/BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH-11-20-2026.md`](docs/benchmarks/BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH-11-20-2026.md).
 
-```
-├── /demos/
-│   └── pacman/        # Real-time arcade loop using DecisionBridge (Tier 1 + Tier 2) -> 31.5ms p50
+| Benchmark Suite | Mode | Headline Score | Overall Accuracy | Key Breakdown | Calibration (`ECE`) | Latency (`p50` / `mean`) |
+| :--- | :--- | :---: | :---: | :--- | :---: | :---: |
+| **JevBench v1.6.1** ($N=240$) | **Fast-Path (Tier 1)** | **88.57** *(82.41 GPU-Adj)* | **88.33%** | Easy 100.0% · Std 95.83% · Hard 77.48% · Vision 100.0% | `0.129` | **54.34 ms** / 94.67 ms |
+| **JevBench v1.6.1** ($N=240$) | **3-Tier Cascade (T0→T1→T2)** | **87.36** *(81.34 GPU-Adj)* | **90.83%** | Easy 100.0% · Std 95.83% · **Hard 82.88%** · Vision 100.0% | **`0.0509`** | **50.09 ms** / 615.06 ms |
+| **Decision Index 0.3** ($N=350$) | **Fast-Path (Tier 1)** | **63.33** | **72.86%** | Breadth Skill 63.33 | — | **64.33 ms** / 85.18 ms |
+| **Decision Index 0.3** ($N=350$) | **3-Tier Cascade (T0→T1→T2)** | **65.89** | **76.29%** | Breadth Skill 65.89 | — | **143.61 ms** / 479.56 ms |
 
-```
-<img width="1802" height="1188" alt="pacman-debiased" src="https://github.com/user-attachments/assets/cf40eaa6-4f64-4f3d-ab90-93fd003f2300" />
+---
+
+## Interactive Demos (`demos/`)
+
+All demos use LUMEN Domain Cartridges fused with Gevva0's `DecisionBridge`.
 
 ### 1. Arcade Pac-Man (`demos/pacman`)
-- **Tiers Employed**: **Tier 1** ($K=64$ Sparse Micro-Head) + **Tier 2** (Slack-Aware Bounded CoT).
-- **Game Loop Bridge (`gevva0.bridge`)**: Pins the 460-token tactical rulebook into KV Sequence 0. Clones Sequence 0 for each tactical evaluation, assesses only the short situation suffix (<45 tokens), and discards the sequence.
-- **Predictive Waypoint Dispatch**: Dispatches tactical evaluations while traversing hallways toward junctions. Arriving decisions latch into `pac.next_dir`, executing turns with **0 ms effective wait time**!
-- **Latency Optimization**: **Median p50 of 31.5 ms** (shaved from 37.0 ms by reducing Gemma 4 output projection tensor to $K=64$).
-- **Launch Command**:
-  ```powershell
-  # Interactive 60 FPS Pygame with live GPU inference & Cyberpunk Mission Control HUD
-  uv run python demos/pacman/run.py
-  
-  # Simulated mode (instant review without GPU)
-  uv run python demos/pacman/run.py --simulate
-  ```
+60 FPS pinned-prefix `DecisionBridge`, predictive waypoint dispatch (`submit_async`), `PacMan_Strategy` cartridge, and live HUD telemetry.
+
+```bash
+uv run python demos/pacman/run.py
+uv run python demos/pacman/run.py --simulate --mute   # GPU-free simulated run
+```
+**Optional Flags:**
+- `--simulate` — Run with simulated neural gateway (no GPU required)
+- `--no-lumen` / `--no-pacman-cartridge` — Disable LUMEN Tier 1 fusion or skip auto-loading `PacMan_Strategy`
+- `--no-cot` — Disable Tier 2 bounded CoT verification (`--cot-threshold`, `--temperature` to tune)
+- `--speed <float>`, `--fps <int>`, `--fullscreen`, `--mute` (`--no-sound`), `--seed <int>`
+
+### 2. American Blackjack (`demos/blackjack`)
+Absorbing Markov GTO strategy + Hi-Lo Illustrious 18 True Count index warps (`HIT`, `STAND`, `DOUBLE`, `SPLIT`) using `American_Blackjack`.
+
+```bash
+uv run python demos/blackjack/run.py
+uv run python demos/blackjack/run.py --sim --simulate   # 10x fast GPU-free simulation
+```
+**Optional Flags:**
+- `--simulate` — GPU-free stand-in (real `American_Blackjack` evaluator + simulated Gemma 4)
+- `--sim` — Start at 10x simulation speed (`--human` to play Seat 0 manually)
+- `--no-lumen` / `--no-cartridge` — Disable LUMEN Tier 1 fusion or start with `American_Blackjack` unloaded
+- `--cot` / `--no-cot` — Enable or disable Tier 2 CoT escalation (default: disabled)
+- `--h17` (Dealer hits Soft 17), `--ndas` (disable Double After Split), `--no-surrender`, `--no-insurance`
+- `--fps <int>`, `--fullscreen`, `--audit-log <path>`, `--seed <int>`
+
+### 3. Chess (`demos/chess`)
+Searchless `Chess_Leela_BT4` + `Chess_Leela_BT4_Blindspots` (128-PoU Metacognitive Gate) with optional Gemma 4 commentary and UCI support.
+
+```bash
+# Lightweight cartridge-only launch (skips 1,000-PoU bank & Teacher LLM):
+uv run python demos/chess/run.py --no-pou-bank --no-llm --cartridge Chess_Leela_BT4_Blindspots
+
+# Full Teacher LLM + Blindspots mode:
+uv run python demos/chess/run.py --cartridge Chess_Leela_BT4_Blindspots
+```
+**Optional Flags (`demos/chess/run.py`):**
+- `--cartridge <id>` — Select cartridge (e.g., `Chess_Leela_BT4_Blindspots`, `Chess_Leela_BT4`)
+- `--no-pou-bank` (`--cartridge-only`) — Skip loading the 1,000-PoU bank (saves ~1 GB VRAM; use `--load-pou-bank` to force-load it)
+- `--no-llm` — Run the Chess cartridge directly without loading the Gemma 4 Teacher LLM
+- `--simulate` — CPU-only mode without Teacher LLM
+- `--no-lumen` / `--no-cartridge` — Disable LUMEN fusion or cartridge loading
+- `--mode <human_vs_bot|human_vs_human|bot_vs_bot>`, `--play-as <white|black>`, `--tc <10+0|unlimited>`
+- `--mcts-sims <int>`, `--fps <int>`, `--fullscreen`, `--mute`, `--seed <int>`
+
+**UCI Engine (`demos/chess/uci_engine.py`):**
+```bash
+uv run python demos/chess/uci_engine.py --depth 4
+uv run python demos/chess/uci_engine.py --use-llm --load-pou-bank --limit-strength --elo 1500
+```
+Flags: `--use-llm`, `--load-pou-bank`, `--no-lumen`, `--limit-strength`, `--elo <int>`, `--depth <int>`, `--seed <int>`, `--log <path>`. See [`demos/chess/README.md`](demos/chess/README.md) for `lichess-bot` setup.
+
 ---
 
-## Quickstart
+## Installation & LUMEN Setup
 
-### 1. Installation
-Requires Python 3.12 and an NVIDIA GPU (CUDA 12+ / 13+):
+> **Project LUMEN is required** for Tier 1 neuro-symbolic fusion and all Domain Cartridges (enabled by default in `DecisionBridge` and every demo). You can run LLM-only without LUMEN by passing `--no-lumen` to the demos or `use_lumen=False` to `DecisionBridge`.
 
-```bash
-# Using uv (Recommended)
-uv sync
+1. **Sync the Gevva0 environment from `uv.lock`:**
+   ```bash
+   uv sync
+   ```
+2. **Install Project LUMEN & download precompiled PoU weights and cartridges:**
+   Clone `LUMEN` and install it into Gevva0's environment (or place it at `../LUMEN` or `../../LUMEN`, which Gevva0 also auto-detects), then pull the PoU bank and Domain Cartridges from Hugging Face (`solvingSteve/LUMEN`):
+   ```bash
+   uv pip install -e /path/to/LUMEN
+   hf download solvingSteve/LUMEN --local-dir /path/to/LUMEN
+   ```
+   Cartridges are discovered automatically from `LUMEN/cartridges/` via `lumen.config.find_project_root()` (override with `LUMEN_PROJECT_ROOT` if needed, or drop local cartridges into `Gevva0/cartridges/`). No symlink is required for cartridges.
+3. **Set up the `models/` directory (or share one via symlink/junction):**
+   By default, Gevva0 (`llm_config.json`) and LUMEN (`config/settings.yaml`) look for weights under a `models/` directory with this layout:
+   ```text
+   models/
+   ├── gemma-4-26B-A4B-it-qat-UD-Q4_K_XL/
+   │   ├── gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf   # Gemma 4 Teacher LLM (Tier 1 & 2)
+   │   └── mmproj-BF16.gguf                         # Optional multimodal projector
+   ├── embeddings/
+   │   └── embeddinggemma-2-onnx/                   # EmbeddingGemma-2 required by LUMEN Tier 1
+   └── pou_probes/
+       └── pou_bank_1000.safetensors                # 1,000-PoU bank from solvingSteve/LUMEN
+   ```
+   To avoid duplicating weights across both repos, store them in one central directory (e.g. `C:\code\models` or `/shared/models`) and link `models/` into both `Gevva0` and `LUMEN`:
+   ```powershell
+   # Windows (Command Prompt / PowerShell) — NTFS junction (no admin required)
+   cmd /c mklink /J models C:\path\to\shared\models
+   ```
+   ```bash
+   # Linux / macOS
+   ln -s /path/to/shared/models models
+   ```
+   Alternatively, configure explicit paths without symlinks via `llm_config.json` and environment variables (`GEVVA0_MODEL`, `GEVVA0_MMPROJ`, `LUMEN_MODELS_DIR`, `LUMEN_PROJECT_ROOT`).
 
-# Or using standard pip
-pip install -r requirements.txt
-```
+---
 
-Verify GPU environment, ONNX Runtime, and model loading:
-```bash
-uv run gevva0 check
-```
+## Quick Start: `DecisionBridge` & API Server
 
-### 2. Python API
-
-#### Mode A: Stateless Cascading Request (`engine.decide`)
-Routes automatically through Tier -1, Tier 0, Tier 1, and Tier 2:
-
-```python
-from gevva0 import GevvaEngine
-
-# Initialize the engine (discovers model from llm_config.json)
-engine = GevvaEngine()
-
-context = "Customer reports unauthorized double charge on order #89211 after payment timeout."
-options = [
-    "Billing Dispute / Refund",
-    "Technical Bug / Gateway Timeout",
-    "Account Security Incident",
-    "General Inquiry"
-]
-
-# Run decision through the 4-tier cascade
-result = engine.decide(
-    context=context,
-    options=options,
-    early_exit=True,         # Enables Tier 0 early exit
-    enable_rules=True,       # Enables Tier -1 heuristic gateway
-    confidence_threshold=0.85
-)
-
-print(f"Verdict: {result.decision} ({result.decision_text})")
-print(f"Tier Resolved: Tier {result.tier} (Mode: {result.mode})")
-print(f"Confidence: {result.confidence:.4f}, Latency: {result.latency_ms:.2f}ms")
-
-# Post-decision asymmetric audit extraction (zero logit poisoning)
-audit = engine.extract_audit(context=context, locked_choice=result.decision)
-print(f"Verbatim Grounding Quote: '{audit.verbatim_quote}'")
-```
-
-#### Mode B: Interactive Game Loop Bridge (`DecisionBridge`)
-Optimized for 60 FPS tick loops, gaming, robotics, and interactive agents:
+### 1. Real-Time Loops via `DecisionBridge` (`src/gevva0/bridge.py`)
+`DecisionBridge` pins your static system prompt into KV-cache Sequence 0 once at startup and forks Sequence 1 per turn for low-latency non-blocking decisions:
 
 ```python
 from gevva0.bridge import DecisionBridge, DecisionRequest
 
-# Pin tactical rulebook into KV cache sequence 0
 bridge = DecisionBridge(
-    system_prompt="You are an arcade decision core. Select the optimal move: ",
-    temperature=1.155,
-    sparse_logit_proj=True  # Enables K=64 sparse micro-head reduction
+    system_prompt="You are a tactical game controller. Pick the optimal action.",
+    exclusive_cartridge="PacMan_Strategy",  # optional LUMEN cartridge
+    lumen_load_pou_bank=False,              # skip 1,000-PoU bank when using an exclusive cartridge
 )
 
 req = DecisionRequest(
-    state_text="Junction J12: Ghost Blinky 3 tiles behind. Power pellet 2 tiles East.",
-    options=["East (Power Pellet)", "North (Hallway)", "West (Dead End)", "Reverse"],
+    state_text="Power pellet active, ghost 2 tiles ahead on corridor.",
+    options=["Move North toward ghost", "Retreat South"],
 )
 
-# Synchronous evaluation:
-result = bridge.decide(req)
-print(f"Choice: {result.choice_text} in {result.latency_ms:.1f}ms (Tier {result.tier})")
+# Synchronous call:
+res = bridge.decide(req)
+print(res.label, res.confidence, res.latency_ms, res.mode)
 
-# Non-blocking async dispatch for real-time tick loops:
+# Or non-blocking dispatch for 60 FPS loops:
 poll = bridge.submit_async(req)
-# ... run physics tick ...
-# result = poll()
+while (async_res := poll()) is None:
+    pass
 ```
 
----
-
-## CLI & Server
-
-```powershell
-# 1. Fast-path decision outputting structured JSON
-uv run gevva0 decide `
-  --context "Customer reports their invoice was charged twice for the same month." `
-  --options "A: Billing Inquiry,B: Technical Bug,C: Churn Risk" `
-  --json
-
-# 2. Force Tier 2 CoT scratchpad via high confidence gate threshold
-uv run gevva0 decide --context "..." --options "A: x,B: y" --threshold 0.99
-
-# 3. Launch API service & Dual Web Dashboard UI (http://localhost:8000/ui)
-uv run gevva0 serve --host 127.0.0.1 --port 8000
+### 2. HTTP Decision Server & Web Dashboard
+```bash
+uv run gevva0 serve
+# or: uv run python -m gevva0.server
 ```
-
-### Dual Web Interfaces (1 Setup, 0 Duplicate VRAM)
-
-| Interface | URL | Capability & Workflow |
-| :--- | :--- | :--- |
-| **Decision Gateway** | `http://localhost:8000/ui/` | **Deterministic Decisions**: Direct token logit scoring, Platt calibration, cyclic debiasing, and forensic audit trails. |
-| **Interactive Chat** | `http://localhost:8000/chat` | **Text Generation**: Full conversational chat, real-time streaming tokens (SSE), OpenAI-compatible `/v1/chat/completions`. |
-
----
-
-## Reproduce the Benchmarks
-
-To reproduce our latest empirical evaluation across JevBench and Decision Index 0.3:
-
-```powershell
-# 1. Build benchmark batteries (N=350 Decision Index 0.3 + N=240 JevBench v1.6.1)
-uv run python benchmarks/build_latest_batteries.py
-
-# 2. Run the 4-Tier Cascade vs. Fast-Path evaluation runner
-uv run python -u benchmarks/benchmark_latest_suites.py
-
-```
-
----
-
-## Repository Layout
-
-```
-├── src/
-│   └── gevva0/               # Core Python package
-│       ├── engine.py         # 4-tier cascade coordinator, llama.cpp logit scoring, KV caching
-│       ├── rules.py          # Tier -1 Heuristic Routing Gateway (< 50 µs evaluation)
-│       ├── tier0.py          # Tier 0 Absorbing Markov Router (EmbeddingGemma-2 ONNX, 768D)
-│       ├── sparse_logits.py  # Tier 1 K=64 Dynamic Sparse Logit Micro-Head Projection
-│       ├── bridge.py         # Universal game loop bridges (DecisionBridge & Tier0DecisionBridge)
-│       ├── debias.py         # Cyclic permutation debiasing (label order invariance)
-│       ├── audit.py          # Asymmetric post-decision quote & rationale extractor
-│       ├── calibration.py    # Platt temperature calibration & Brier fitting
-│       ├── config.py         # Model path resolution, context configuration, auto-discovery
-│       ├── schema.py         # Pydantic request / response schemas
-│       ├── server.py         # FastAPI service (serves /ui and API endpoints)
-│       └── cli.py            # CLI entrypoint ('gevva0')
-├── RoutingRules/
-│   └── routing_rules.json    # Pre-compiled Tier -1 domain routing predicates
-├── demos/
-│   ├── pacman/               # Arcade Pac-Man: Game Loop Bridge (T1 + T2, 31.5ms p50)
-├── docs/
-│   ├── ARCHITECTURE.md       # Master systems architecture & mathematical foundations
-│   └── benchmarks/
-│       └── BENCHMARK_LATEST_DECISION_INDEX_03_AND_JEVBENCH.md # Official eval report[cite: 5]
-├── ui/
-│   └── web_dashboard/        # Interactive browser dashboards (Decision Gateway & Chat)
-├── tests/                    # Comprehensive unit & integration test suites
-├── pyproject.toml            # Project dependencies managed via uv
-└── README.md
-```
+This starts the FastAPI inference server (`src/gevva0/server.py`) and serves the dashboard in `ui/web_dashboard/`.
 
 ---
 
 ## License
-
-Apache License 2.0. See [LICENSE](LICENSE) for details.
+Gevva0 source code in this repository is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).  
+Pretrained **Project LUMEN** weights and domain cartridges hosted on Hugging Face (`solvingSteve/LUMEN`) carry their own **CC BY-NC 4.0** and third-party license notices.

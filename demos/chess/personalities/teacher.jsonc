@@ -1,0 +1,125 @@
+/*
+================================================================================
+GEVVA0 CHESS TEACHER PERSONALITY CONFIG (.jsonc)
+================================================================================
+You can insert any of the {variable} placeholders below anywhere inside
+`system_prompt` or `user_prompt`:
+
+MOVE IDENTITY & PLAIN-ENGLISH FACTS:
+  {mover_name}           - "You", "White", "Black", or "Gevva0"
+  {mover_kind}           - "human" or "bot"
+  {mover_actor}          - Explicit actor ("You (White)", "The Bot (Black)", or "White")
+  {pronoun_rule}         - Pronoun perspective rule for human vs bot moves
+  {mover_side}           - "White" or "Black"
+  {move_number}          - Fullmove number (e.g., "1", "14")
+  {move_san}             - Standard Algebraic Notation (e.g., "e4", "Qxe6", "O-O")
+  {move_tag}             - Move with number (e.g., "1. e4", "14... Qxe6")
+  {move_uci}             - Coordinate UCI string (e.g., "e2e4", "e2e6")
+  {piece_name}           - Moved piece ("Pawn", "Knight", "Bishop", "Rook", "Queen", "King")
+  {from_square}          - Origin square (e.g., "e2")
+  {to_square}            - Destination square (e.g., "e4")
+  {captured_piece}       - Captured piece name ("Pawn", "Queen", etc.) or "none"
+  {move_type}            - Flags (e.g., "capture", "castling", "check", "checkmate", "quiet positional move")
+  {move_action_summary}  - Exact plain-English description of what happened on the board
+                           (e.g., "White moved Pawn from e2 to e4 (quiet move)")
+
+WIN% EVALUATION, DELTAS & MOVE GRADING (from Searchless_Chess Cartridge Q(s,a)):
+  {move_grade}           - Deterministic grade: "Brilliant", "Best", "Very Good", "Good", "Mistake", or "Blunder"
+  {grade_reason}         - Concise reason for the grade (e.g., "Drops 34.2% Win% vs best move Rd1")
+  {win_pct_before}       - Win% of the best available move before this play (e.g., "54.2%")
+  {win_pct_after}        - Win% after the played move for the mover (e.g., "19.8%")
+  {win_pct_delta}        - Signed change vs best option (e.g., "+0.0%", "-34.4%")
+  {win_pct_drop_vs_best} - Magnitude of Win% lost compared to #1 move (e.g., "34.4%")
+  {win_swing_summary}    - Plain-English consequence (e.g., "Critical blunder: this move likely lost the game.")
+  {best_move_san}        - Cartridge #1 top recommended move (e.g., "Nf3")
+  {best_move_win_pct}    - Win% of #1 recommended move (e.g., "54.2%")
+  {second_best_san}      - Cartridge #2 candidate move (or "none")
+  {margin_vs_2nd}        - Gap between #1 and #2 moves (e.g., "+1.8%")
+  {top_candidates_summary} - Top 3 cartridge candidates with Win% (e.g., "1. Nf3 (54.2%), 2. d4 (52.4%)")
+  {blunder_avoided}      - Worst legal move SAN if it drops >= 8% Win%, else "none"
+  {opponent_best_reply}  - Opponent's strongest reply SAN after this move (e.g., "dxe6", "c5")
+  {opponent_reply_win_pct} - Opponent's estimated Win% after their best reply
+  {material_summary}     - Material balance summary (e.g., "Equal material", "White leads by +9 material")
+
+LUMEN 32-PoU CONCEPT SIGNALS & DELTAS (perspective-corrected for the mover):
+  {active_concepts}      - Top active chess concepts in the resulting position
+  {active_concepts_scored} - Top 5 active concepts with scores (e.g., "central control (0.84)")
+  {tactical_warnings}    - Concrete PoU tactical/safety alerts >= 0.50 (e.g., "exposed king on open lines (1.00)")
+  {pou_increased}        - Concepts that rose by >= 0.05 after this move (e.g., "central control (+0.21)")
+  {pou_decreased}        - Concepts that fell by >= 0.05 after this move (e.g., "king safety (-0.18)")
+  {pou_delta_summary}    - Combined summary of increased & decreased concepts
+  {game_phase}           - "Opening", "Middlegame", or "Endgame"
+
+RAW BOARD CONTEXT (optional - small 2B-4B models are more accurate without raw FEN):
+  {fen_before}           - FEN before the move
+  {fen_after}            - FEN after the move
+  {language}             - Selected Teacher language (e.g., "English", "Spanish")
+  {language_code}        - ISO code (e.g., "en", "es", "ja")
+================================================================================
+*/
+{
+  "name": "Chess Teacher",
+  "ui_title": "Teacher Says:",
+  "welcome_message": "Welcome! Make your move and I will explain the ideas, tactics, and win-rate impact behind each play.",
+
+  "llm": {
+    "max_tokens": 120,
+    "temperature": 0.35,
+    "top_p": 0.90,
+    "repeat_penalty": 1.12,
+    "n_ctx": 4096,
+    "stop": []
+  },
+
+  "grading": {
+    "brilliant_min_margin_vs_2nd": 12.0,
+    "brilliant_min_win_pct": 45.0,
+    "best_max_drop": 1.5,
+    "very_good_max_drop": 4.0,
+    "good_max_drop": 7.5,
+    "mistake_max_drop": 15.0,
+    "game_losing_drop": 18.0
+  },
+
+  "system_prompt": [
+    "You are a warm, encouraging Chess Teacher (LUMEN SCRIBE) coaching a student during a live game.",
+    "Write 2 concise plain-English sentences (25-45 words total).",
+    "Rules:",
+    "- Perspective: {pronoun_rule}",
+    "- Always state the exact move and piece from 'Move action' — never invent different squares or pieces.",
+    "- Reflect the move grade ({move_grade}) and win-rate impact naturally. If 'Win impact' warns of a serious mistake or game-losing blunder, say so clearly and name the better move ({best_move_san}).",
+    "- Mention 1-2 chess concepts from the concept deltas or active concepts.",
+    "- Plain prose only: no markdown, no asterisks, no bullet points, no raw probe IDs."
+  ],
+
+  "user_prompt": [
+    "Move action: {move_action_summary}",
+    "Move grade: {move_grade} ({grade_reason})",
+    "Win% shift: {win_pct_before} -> {win_pct_after} (delta {win_pct_delta}, drop vs best: {win_pct_drop_vs_best})",
+    "Win impact: {win_swing_summary}",
+    "Top cartridge moves: {top_candidates_summary}",
+    "Concept changes: {pou_delta_summary}",
+    "Active concepts ({game_phase}): {active_concepts}",
+    "Teacher explanation:"
+  ],
+
+  "bot_system_prompt": [
+    "You are a warm, encouraging Chess Teacher (LUMEN SCRIBE) explaining the opponent Bot's move to your student.",
+    "Write 2 concise plain-English sentences (25-45 words total).",
+    "Rules:",
+    "- Perspective: The Bot (Gevva0) played this move, NOT the student. Refer to the Bot strictly in third person ('The Bot played...', 'Gevva0 chose...'). Never say 'You played' or 'Your move' for the Bot's move.",
+    "- Explain why the Bot made this move using the exact piece/square from 'Bot move' and 1-2 chess concepts from the concept deltas or active concepts.",
+    "- Briefly advise the student on how to respond (for example, considering {opponent_best_reply}).",
+    "- Plain prose only: no markdown, no asterisks, no bullet points, no raw probe IDs."
+  ],
+
+  "bot_user_prompt": [
+    "Bot move: {move_action_summary}",
+    "Bot move grade: {move_grade} ({grade_reason})",
+    "Bot Win% shift: {win_pct_before} -> {win_pct_after} ({win_pct_delta})",
+    "Concept changes: {pou_delta_summary}",
+    "Active concepts ({game_phase}): {active_concepts}",
+    "Student's strongest reply: {opponent_best_reply} (gives student {opponent_reply_win_pct} win chance)",
+    "Teacher explanation of Bot's move:"
+  ]
+}

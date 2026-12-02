@@ -72,6 +72,8 @@ class Pilot:
         )
 
     def _allow_cot(self, sit: Situation) -> bool:
+        if not getattr(self.brain, "cot_enabled", True):
+            return False
         slack = self.cot_slack_ms if self.cot_slack_ms is not None else self.brain.cot_latency_ms * 1.25 + 40
         return sit.eta_ms > slack
 

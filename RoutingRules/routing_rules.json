@@ -1,69 +1,200 @@
 {
-  "version": "1.1",
+  "version": "1.4",
   "default_action": "EVALUATE_ALL",
   "rules": [
     {
-      "name": "Temporal, Rate-Limiting & Financial Arithmetic",
-      "description": "Multi-step time window, rate limit, reserve, and financial calculations require chain-of-thought verification",
-      "action": "FORCE_COT",
+      "id": "RULE_TEMPORAL_NUMERIC_CHRONO",
+      "name": "FORCE_COT_512 | Temporal, Shift Rostering & Cumulative Interval Math",
+      "description": "Shift rostering, cumulative intervals, and rest periods require chronological tabular scratchpad and 512-token bounded CoT",
+      "action": "FORCE_COT_512",
       "priority": 1,
       "conditions": {
-        "regex_match": "\\b(sliding window|rate limit|quota|depreciation|required reserves|compound interest|elapsed time|business days|calendar days|rescheduled to|between what times)\\b",
+        "require_numeric_patterns": true,
+        "keywords_any": [
+          "look-back period",
+          "lookback period",
+          "elapsed time",
+          "consecutive hours",
+          "rest period",
+          "minimum rest",
+          "shift schedule",
+          "roster",
+          "24-hour period",
+          "overlapping shifts"
+        ],
+        "regex_match": "\\b(look-?back period|elapsed time|consecutive hours|rest period|minimum rest|shift schedule|roster|24-hour period|overlapping shifts)\\b",
         "min_words": 15
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 512,
+        "temperature": 0.0,
+        "prompt_preamble": "State all shift intervals chronologically. Provide a structured 3-step tabular scratchpad:\na. Extract each event with Start Time and End Time (converting time zones, DST, and calendar/leap-year dates if applicable).\nb. Compute elapsed gap = (Next Start) - (Prior End) or cumulative window total.\nc. Verify against minimum rest threshold or operative cutoff before selecting an option."
       }
     },
     {
-      "name": "Probabilistic & Statistical Reasoning",
-      "description": "Bayesian posteriors, combinatorics, and calibrated probability distributions require explicit derivation",
-      "action": "FORCE_COT",
-      "priority": 2,
-      "conditions": {
-        "regex_match": "\\b(Give probabilities|conditional probability|Bayes|false-positive rate|base rate|drawn without replacement|expected value|standard deviation)\\b",
-        "min_words": 15
-      }
-    },
-    {
-      "name": "Nested Boolean & Symbolic Logic",
-      "description": "Boolean negations, truth tables, and formal syllogisms cannot be resolved by vector similarity",
-      "action": "SKIP_TIER0",
+      "id": "RULE_HALLUCINATION_VERIFY",
+      "name": "FORCE_COT_192 | Response-Level Hallucination & Fact Check",
+      "description": "Cross-reference claims against reference context with 192-token bounded CoT",
+      "action": "FORCE_COT_192",
       "priority": 3,
       "conditions": {
-        "regex_match": "(\\bnot\\s*\\([\\s\\w()]*\\b(True|False)\\b)|(\\bnot\\s*\\(\\s*not\\b)|(\\b(truth table|tautology|syllogism|boolean expression|deductively valid)\\b)"
+        "keywords_any": [
+          "hallucination",
+          "unsupported claim",
+          "factually consistent with passage",
+          "not supported by the context",
+          "supported by the context"
+        ]
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 192,
+        "temperature": 0.0,
+        "prompt_preamble": "Compare the response against the reference text. Only mark True if the response introduces a specific factual claim that contradicts or is absent from the reference text; faithful paraphrasing or summarization is False."
       }
     },
     {
+      "id": "RULE_TEMPORAL_RATE_LIMIT",
+      "name": "FORCE_COT_512 | Temporal, Rate-Limiting & Financial Arithmetic",
+      "description": "Multi-step time window, rate limit, reserve, and financial calculations require chain-of-thought verification with tabular scratchpad",
+      "action": "FORCE_COT_512",
+      "priority": 2,
+      "conditions": {
+        "require_numeric_patterns": true,
+        "keywords_any": [
+          "sliding window",
+          "rate limit",
+          "quota",
+          "depreciation",
+          "required reserves",
+          "compound interest",
+          "elapsed time",
+          "business days",
+          "calendar days",
+          "rescheduled to",
+          "between what times"
+        ],
+        "regex_match": "\\b(sliding window|rate limit|quota|depreciation|required reserves|compound interest|elapsed time|business days|calendar days|rescheduled to|between what times)\\b",
+        "min_words": 15
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 512,
+        "temperature": 0.0,
+        "prompt_preamble": "Extract all dates, time zones, quantities, rates, and policy thresholds from the text. Step by step:\na. List each relevant timestamp, window, or numeric value in canonical units (accounting for leap years, DST, or inclusive endpoints).\nb. Perform the exact arithmetic, calendar, or sliding-window calculation.\nc. Compare the result against the exact policy cutoff or limit before selecting an option."
+      }
+    },
+    {
+      "id": "RULE_CREATIVE_LINGUISTIC_NO_COT",
+      "name": "NO_COT | Creative Humor & New Yorker Caption Matching",
+      "description": "Block Tier 2 CoT on explicit quick cartoon caption queries while allowing full uncanny scene reasoning",
+      "action": "NO_COT",
+      "priority": 4,
+      "conditions": {
+        "keywords_any": [
+          "New Yorker caption",
+          "cartoon caption",
+          "Which caption is funniest",
+          "humor matching"
+        ],
+        "regex_match": "\\b(cartoon caption|Which caption is funniest|humor matching|New Yorker caption)\\b"
+      }
+    },
+    {
+      "id": "RULE_PROBABILITY_BAYES",
+      "name": "FORCE_COT_384 | Probabilistic, Statistical & Contingency Table Derivation",
+      "description": "Bayesian posteriors, combinatorics, and calibrated probability distributions require explicit derivation",
+      "action": "FORCE_COT_384",
+      "priority": 5,
+      "conditions": {
+        "keywords_any": [
+          "prior probability",
+          "posterior",
+          "false positive rate",
+          "false-positive rate",
+          "bayes",
+          "conditional probability",
+          "Give probabilities",
+          "base rate",
+          "drawn without replacement",
+          "expected value",
+          "standard deviation"
+        ],
+        "regex_match": "\\b(Give probabilities|conditional probability|Bayes|false-positive rate|false positive rate|base rate|drawn without replacement|expected value|standard deviation|prior probability|posterior)\\b",
+        "min_words": 15
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 384,
+        "temperature": 0.0,
+        "prompt_preamble": "Set up the contingency table and compute the joint distributions explicitly."
+      }
+    },
+    {
+      "id": "RULE_TOOL_CALL_SCHEMA",
+      "name": "ESCALATE_MARGIN_0.40 | Tool & Function JSON Schema Verification",
+      "description": "Literal tool/function JSON call signatures require escalation margin Delta >= 0.40",
+      "action": "EVALUATE_ALL",
+      "priority": 6,
+      "conditions": {
+        "regex_match": "(\"type\"\\s*:\\s*\"function\"|\"parameters\"\\s*:\\s*\\{)"
+      },
+      "escalation_margin": 0.40,
+      "tier1_overrides": {
+        "margin_threshold": 0.40
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 256,
+        "temperature": 0.0
+      }
+    },
+    {
+      "id": "RULE_BOOLEAN_SYMBOLIC",
+      "name": "Nested Boolean & Symbolic Logic",
+      "description": "Boolean negations, truth tables, and formal syllogisms cannot be resolved by vector similarity",
+      "action": "EVALUATE_ALL",
+      "priority": 7,
+      "conditions": {
+        "regex_match": "(\\bnot\\s*\\([\\s\\w()]*\\b(True|False)\\b)|(\\bnot\\s*\\(\\s*not\\b)|(\\b(truth table|tautology|syllogism|boolean expression|deductively valid)\\b)"
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 256,
+        "temperature": 0.0
+      }
+    },
+    {
+      "id": "RULE_SCIENTIFIC_REACTION",
       "name": "Scientific & Reaction Balancing",
       "description": "Stoichiometric equations, redox balancing, and chemical half-reactions require discrete derivation",
       "action": "FORCE_COT",
-      "priority": 4,
+      "priority": 8,
       "conditions": {
         "regex_match": "(->|-->|⇌|\\b(half-reaction|redox|stoichiometr\\w+|oxidation state|balanced equation)\\b)"
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 256,
+        "temperature": 0.0
       }
     },
     {
-      "name": "API Schema & Parameter Verification",
-      "description": "Function call parameters, tool signatures, and missing argument checks require exact token parsing",
-      "action": "SKIP_TIER0",
-      "priority": 5,
-      "conditions": {
-        "regex_match": "\\b(missing argument|required parameter|tool signature|function definition|schema validation|Available tools:)\\b"
-      }
-    },
-    {
+      "id": "RULE_LEGAL_OVERRIDE",
       "name": "Hierarchical Legal & Policy Override",
       "description": "Long documents with conflicting clauses or endorsements dilute embedding centroids",
-      "action": "SKIP_TIER0",
-      "priority": 6,
+      "action": "EVALUATE_ALL",
+      "priority": 9,
       "conditions": {
         "regex_match": "\\b(override|notwithstanding|statute|clause \\d+|addendum|endorsement|supersede\\w*)\\b",
         "min_words": 100
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 384,
+        "temperature": 0.0,
+        "prompt_preamble": "Identify the governing baseline rule and check whether any addendum, endorsement, footnote, or exception overrides it for the specific facts of this case."
       }
     },
     {
+      "id": "RULE_DETERMINISTIC_ACCOUNT",
       "name": "Deterministic Account Actions",
-      "description": "Bypass Tier 0 for short account commands",
-      "action": "SKIP_TIER0",
-      "priority": 7,
+      "description": "Bypass to standard cascade for short account commands",
+      "action": "EVALUATE_ALL",
+      "priority": 10,
       "conditions": {
         "keywords_any": [
           "reset password",
@@ -72,6 +203,21 @@
           "unsubscribe"
         ],
         "max_words": 20
+      }
+    },
+    {
+      "id": "RULE_DEFAULT_TIER1",
+      "name": "EVALUATE_ALL | Standard Neuro-Symbolic Invariant Cascade",
+      "description": "Default cascade path for general linguistic predicates",
+      "match": "DEFAULT",
+      "action": "EVALUATE_ALL",
+      "priority": 99,
+      "conditions": {
+        "default": true
+      },
+      "tier2_overrides": {
+        "max_cot_tokens": 256,
+        "temperature": 0.0
       }
     }
   ]

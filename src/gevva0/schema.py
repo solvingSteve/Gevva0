@@ -25,14 +25,15 @@ class DecisionResponse(BaseModel):
     decision_text: str
     confidence: float
     latency_ms: float
-    mode: str = "fast_path"
+    mode: str = "tier1_lumen_fused"
     escalate: bool = False
     evidence: Optional[DecisionEvidence] = None
 
-    # Tier 0 early exit and cascade tracking
+    # 3-Tier Cascade Tracking: Tier 0 (Routes), Tier 1 (LUMEN + LLM), Tier 2 (CoT)
     tier: int = 1
     tier0_escalation_reason: Optional[str] = None
     tier0_metrics: Optional[dict[str, Any]] = None
+    tier1_lumen_metrics: Optional[dict[str, Any]] = None
 
     # Compatibility attributes for playground / existing clients
     duration_ms: Optional[float] = None
@@ -80,9 +81,10 @@ class DecisionRequest(BaseModel):
     )
     confidence_threshold: Optional[float] = None
     escalate_threshold: float = 0.60
-    enable_rules: bool = True  # Enable Tier -1 Heuristic Rule Gateway
-    early_exit: bool = False  # Enable Tier 0 Topological Absorbing Early Exit
-    force_tier0: bool = False  # Force Tier 0 evaluation even on cold-start manifold (M < 50)
+    enable_rules: bool = True  # Enable Tier 0 Heuristic Route Gateway (< 50 us)
+    use_lumen: bool = True  # Enable Tier 1 LUMEN Neuro-Symbolic Invariant Engine
+    early_exit: bool = True  # Compatibility flag for Tier 1 fast-exit
+    force_tier0: bool = False  # Compatibility alias
     tier0_entropy_threshold: Optional[float] = None
     tier0_margin_threshold: Optional[float] = None
     cyclic_debias: bool = True
@@ -103,22 +105,21 @@ class DecisionRequest(BaseModel):
 class ClassifyRequest(BaseModel):
     text: str = Field(..., description="Query or prompt text to classify")
     candidates: list[str] = Field(..., description="List of candidate categories or actions")
-    early_exit: bool = Field(True, description="Enable Tier 0 early exit")
-    force_tier0: bool = Field(False, description="Force Tier 0 evaluation even when manifold has fewer than 50 landmarks")
-    tau_entropy: float = Field(0.65, description="Shannon entropy threshold tau_1")
-    tau_margin: float = Field(0.25, description="Classification margin threshold tau_2")
+    early_exit: bool = Field(True, description="Enable Tier 0 / Tier 1 early exit")
+    force_tier0: bool = Field(False, description="Compatibility flag")
+    tau_entropy: float = Field(0.55, description="Shannon entropy threshold")
+    tau_margin: float = Field(0.20, description="Classification margin threshold")
     tau_ood: float = Field(0.40, description="Out-of-distribution distance threshold")
 
 
 class ClassifyResponse(BaseModel):
-    tier: int = Field(..., description="Resolved tier: 0 (Early Exit), 1 (Fast-Path), or 2 (CoT)")
+    tier: int = Field(..., description="Resolved tier: 0 (Routes), 1 (LUMEN + LLM), or 2 (CoT)")
     decision: str = Field(..., description="Selected candidate label or category")
     confidence: float = Field(..., description="Decision confidence probability")
     latency_ms: float = Field(..., description="Observed end-to-end latency in milliseconds")
-    mode: str = Field("tier0_early_exit", description="Execution mode: tier0_early_exit, fast_path, cot_verified")
+    mode: str = Field("tier1_lumen_fused", description="Execution mode: tier0_route, tier1_lumen_fused, fast_path, cot_verified")
     escalated_from_tier0: bool = False
     tier0_reason: Optional[str] = None
     probabilities: Optional[dict[str, float]] = None
     entropy: Optional[float] = None
     margin: Optional[float] = None
-

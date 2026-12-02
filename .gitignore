@@ -17,3 +17,4 @@ decision-index
 embeddinggemma-2-repo
 tests/
 models/
+lib/llamacpp/

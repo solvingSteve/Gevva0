@@ -1,670 +1,1143 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Gevva0 - The 4-Tier Cascading Decision Engine</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<style>
-  :root{
-    --bg:#06080d; --card:rgba(16,20,32,.82); --line:rgba(255,255,255,.08);
-    --txt:#f1f5f9; --dim:#94a3b8; --mute:#64748b;
-    --tm1:#a855f7; --t0:#10b981; --t1:#00f2fe; --t2:#f59e0b; --bad:#f43f5e;
-    --sans:'Inter',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
-  }
-  *{box-sizing:border-box;margin:0;padding:0}
-  html,body{width:100%;height:100%;background:var(--bg);color:var(--txt);font-family:var(--sans);overflow:hidden;user-select:none}
-  #wrap{position:fixed;inset:0 0 64px 0;display:flex;align-items:center;justify-content:center}
-  #stage{position:relative;width:1280px;height:720px;flex:none;transform-origin:center center;overflow:hidden;border-radius:14px;
-    background:radial-gradient(1200px 600px at 10% -10%,rgba(0,242,254,.10),transparent 60%),radial-gradient(900px 600px at 110% 110%,rgba(168,85,247,.10),transparent 60%),#070a11;
-    box-shadow:0 40px 120px rgba(0,0,0,.7),0 0 0 1px var(--line)}
-  #stage::before{content:"";position:absolute;inset:0;background-image:linear-gradient(to right,rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(to bottom,rgba(255,255,255,.025) 1px,transparent 1px);background-size:40px 40px;pointer-events:none}
-  #ambient{position:absolute;inset:0;pointer-events:none;opacity:.55}
-  .brand{position:absolute;top:22px;left:30px;display:flex;align-items:center;gap:10px;z-index:5;font-family:var(--mono);font-size:12px;color:var(--dim)}
-  .logo{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-weight:900;color:#000;font-size:12px;background:linear-gradient(135deg,var(--t1),var(--t0),var(--tm1))}
-  .brand b{color:#fff;font-family:var(--sans);font-size:15px;letter-spacing:-.01em}
-  .tierdots{position:absolute;top:26px;right:30px;display:flex;gap:6px;z-index:5}
-  .tierdots span{font-family:var(--mono);font-size:10px;padding:3px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);transition:.4s}
-  .tierdots span.on{color:#000;font-weight:700}
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>About Gevva0 (G0) | 3-Tier Cascading Decision Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07080c;
+      --surface: #0d1018;
+      --surface-card: #121624;
+      --surface-elevated: #171c2e;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.3);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --cyan: #00f2fe;
+      --emerald: #10b981;
+      --violet: #a855f7;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --scrollbar-track: #0d1018;
+      --scrollbar-thumb: #334155;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
 
-  .scene{position:absolute;inset:0;padding:78px 64px 92px;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;transition:opacity .6s ease,visibility .6s}
-  .scene.active{opacity:1;visibility:visible}
-  .r{opacity:0;transform:translateY(16px);transition:opacity .7s cubic-bezier(.16,1,.3,1),transform .7s cubic-bezier(.16,1,.3,1)}
-  .r.show{opacity:1;transform:none}
-  .r.zoom{transform:scale(.9)} .r.zoom.show{transform:none}
-  .r.left{transform:translateX(-30px)} .r.left.show{transform:none}
+    @supports not (scrollbar-color: auto) {
+      *::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      *::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        border-radius: 999px;
+      }
+      *::-webkit-scrollbar-track {
+        background: var(--scrollbar-track);
+      }
+    }
 
-  .kicker{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;padding:5px 12px;border-radius:99px;border:1px solid;margin-bottom:14px;display:inline-block}
-  h1{font-size:68px;font-weight:900;letter-spacing:-.04em;line-height:1.02;text-align:center}
-  h2{font-size:42px;font-weight:800;letter-spacing:-.03em;line-height:1.08;text-align:center}
-  .sub{color:var(--dim);font-size:18px;line-height:1.5;text-align:center;max-width:860px;margin-top:14px}
-  .grad{background:linear-gradient(90deg,var(--t1),var(--t0) 40%,var(--tm1) 80%);-webkit-background-clip:text;background-clip:text;color:transparent}
-  .mono{font-family:var(--mono)}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05);backdrop-filter:blur(14px)}
-  .row{display:flex;gap:20px;width:100%}
-  .c-tm1{color:var(--tm1)} .c-t0{color:var(--t0)} .c-t1{color:var(--t1)} .c-t2{color:var(--t2)} .c-bad{color:var(--bad)}
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
 
-  /* captions */
-  #caption{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:1040px;width:calc(100% - 120px);text-align:center;font-size:16px;line-height:1.45;color:#e2e8f0;background:rgba(5,7,12,.72);border:1px solid var(--line);padding:9px 18px;border-radius:12px;z-index:6;backdrop-filter:blur(8px);transition:opacity .3s}
-  #caption.hide{opacity:0}
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg);
+      color: var(--text);
+    }
 
-  /* S0 hero */
-  .hero-tiers{display:flex;gap:14px;margin-top:40px}
-  .ht{width:200px;padding:16px;border-radius:16px;text-align:center;border:1px solid var(--line);background:var(--card)}
-  .ht .n{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.1em}
-  .ht .v{font-family:var(--mono);font-size:24px;font-weight:700;margin:6px 0 2px}
-  .ht .d{font-size:12px;color:var(--mute)}
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(900px 520px at 8% -5%, rgba(0, 242, 254, 0.12), transparent 65%),
+        radial-gradient(850px 520px at 95% 15%, rgba(168, 85, 247, 0.12), transparent 65%),
+        radial-gradient(900px 540px at 50% 100%, rgba(16, 185, 129, 0.08), transparent 65%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
 
-  /* S1 trilemma */
-  .lane{display:grid;grid-template-columns:250px 1fr 120px;align-items:center;gap:16px;padding:14px 18px;border-bottom:1px solid var(--line)}
-  .lane:last-child{border-bottom:none}
-  .lane .nm{font-weight:700;font-size:15px} .lane .nm small{display:block;color:var(--mute);font-weight:500;font-size:12px;margin-top:2px}
-  .track{height:14px;border-radius:99px;background:rgba(255,255,255,.05);position:relative;overflow:hidden}
-  .fill{position:absolute;inset:0 auto 0 0;border-radius:99px;width:0}
-  .lane .ms{font-family:var(--mono);font-weight:700;text-align:right;font-size:15px}
-  .tri{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;width:100%;margin-top:18px}
-  .tri .card{padding:16px 18px} .tri h4{font-size:14px;margin-bottom:6px} .tri p{font-size:13px;color:var(--dim);line-height:1.45}
+    code, pre, .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
 
-  /* S2 cascade */
-  #cascadeCanvas{width:1150px;height:360px;display:block}
-  .exitstats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;width:1150px;margin-top:6px}
-  .es{padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
-  .es .k{font-family:var(--mono);font-size:11px;letter-spacing:.08em} .es .v{font-family:var(--mono);font-size:26px;font-weight:700;margin-top:2px} .es .d{font-size:12px;color:var(--mute)}
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
 
-  /* S3 tier -1 */
-  .split{display:grid;grid-template-columns:1fr 1fr;gap:26px;width:100%;align-items:stretch}
-  .side h2{text-align:left;font-size:38px} .side .sub{text-align:left;margin-top:12px;font-size:16px}
-  .bul{margin-top:16px;display:flex;flex-direction:column;gap:9px}
-  .bul div{font-size:14px;color:#cbd5e1;display:flex;gap:10px;align-items:flex-start;line-height:1.4}
-  .bul div::before{content:"▸";font-family:var(--mono)}
-  .panel{padding:18px;display:flex;flex-direction:column;gap:12px}
-  .phead{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:12px;border-bottom:1px solid var(--line);padding-bottom:10px}
-  .badge{font-family:var(--mono);font-size:11px;font-weight:700;padding:3px 9px;border-radius:7px;border:1px solid}
-  .q{font-family:var(--mono);font-size:13px;line-height:1.55;color:#e2e8f0;background:rgba(0,0,0,.35);border:1px solid var(--line);padding:12px;border-radius:10px;min-height:96px}
-  .q mark{background:rgba(168,85,247,.35);color:#fff;border-radius:3px;padding:0 2px}
-  .rule{font-family:var(--mono);font-size:12px;padding:8px 11px;border-radius:9px;border:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;transition:.35s;color:var(--dim)}
-  .rule.hit{border-color:var(--tm1);background:rgba(168,85,247,.14);color:#fff;box-shadow:0 0 24px rgba(168,85,247,.25)}
-  .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-  .act{font-family:var(--mono);font-size:11px;text-align:center;padding:8px 4px;border-radius:8px;border:1px solid var(--line);color:var(--mute);transition:.35s}
-  .act.hit{color:#000;background:var(--tm1);border-color:var(--tm1);font-weight:700}
+    .skip-link {
+      position: fixed;
+      inset-block-start: 0.75rem;
+      inset-inline-start: 0.75rem;
+      z-index: 100;
+      padding: 0.65rem 1rem;
+      border-radius: 0.6rem;
+      background: var(--cyan);
+      color: #041017;
+      font-weight: 700;
+      text-decoration: none;
+    }
 
-  /* S4 tier 0 */
-  #markov{width:100%;height:270px;display:block}
-  .guards{display:flex;flex-direction:column;gap:7px}
-  .guard{display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);color:var(--dim);transition:.35s}
-  .guard.ok{border-color:rgba(16,185,129,.6);background:rgba(16,185,129,.1);color:#d1fae5}
-  .guard .st{font-weight:700}
-  .eq{font-family:var(--mono);font-size:22px;color:#a7f3d0;text-align:left;margin-top:14px}
+    :where(a:any-link, button, [tabindex="0"]):focus-visible {
+      outline: 3px solid var(--cyan);
+      outline-offset: 3px;
+    }
 
-  /* S5 tier 1 */
-  #vocab{width:520px;height:130px;display:block;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.35)}
-  .k64{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;width:520px}
-  .k64 div{font-family:var(--mono);font-size:10px;height:20px;display:grid;place-items:center;border-radius:4px;background:rgba(0,242,254,.12);color:#a5f3fc;border:1px solid rgba(0,242,254,.25);opacity:0;transform:scale(.4);transition:.4s}
-  .k64 div.pad{background:rgba(255,255,255,.03);color:var(--mute);border-color:var(--line)}
-  .k64 div.show{opacity:1;transform:none}
-  .bigms{font-family:var(--mono);font-size:64px;font-weight:700;line-height:1;color:var(--t1);text-shadow:0 0 30px rgba(0,242,254,.4)}
-  .strike{position:relative;color:var(--mute)} .strike::after{content:"";position:absolute;left:-4px;right:-4px;top:52%;height:3px;background:var(--bad);transform:scaleX(var(--s,0));transform-origin:left;transition:transform .5s}
-  .pbar{display:grid;grid-template-columns:150px 1fr 56px;gap:10px;align-items:center;font-size:13px}
-  .pbar .track{height:9px}
+    /* Header & Navigation */
+    .site-header {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 40;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 8, 12, 0.86);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
 
-  /* S6 tier 2 */
-  .kv{display:flex;gap:3px;flex-wrap:nowrap}
-  .kv i{width:14px;height:26px;border-radius:3px;background:rgba(255,255,255,.05);border:1px solid var(--line);transition:.25s}
-  .kv i.p{background:rgba(0,242,254,.55);border-color:rgba(0,242,254,.8)}
-  .kv i.c{background:rgba(245,158,11,.65);border-color:rgba(245,158,11,.9)}
-  .kv i.x{background:rgba(244,63,94,.25);border-color:rgba(244,63,94,.5)}
-  .scratch{font-family:var(--mono);font-size:13px;line-height:1.6;color:#fde68a;background:rgba(0,0,0,.4);border:1px solid rgba(245,158,11,.3);border-radius:10px;padding:12px;min-height:118px;white-space:pre-wrap}
-  .cursor{display:inline-block;width:8px;height:14px;background:var(--t2);vertical-align:-2px;animation:blink 1s steps(1) infinite}
-  @keyframes blink{50%{opacity:0}}
-  .verdicts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .vd{padding:10px 12px;border-radius:10px;border:1px solid var(--line);font-family:var(--mono);font-size:12px}
-  .vd b{font-size:20px;display:block;margin-top:3px}
+    .header-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0.85rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+    }
 
-  /* S7 demos */
-  .demos{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;width:100%;margin-top:22px}
-  .demo{padding:16px;display:flex;flex-direction:column;gap:10px}
-  .demo h3{font-size:19px;letter-spacing:-.01em}
-  .demo .tg{display:flex;gap:6px;flex-wrap:wrap}
-  .demo p{font-size:13px;color:var(--dim);line-height:1.45}
-  .demo canvas{width:100%;height:150px;border-radius:10px;background:#04060a;border:1px solid var(--line);display:block}
-  .chipx{font-family:var(--mono);font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;color:#000}
-  .stat{display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;border-top:1px solid var(--line);padding-top:8px}
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.75rem;
+      text-decoration: none;
+      color: var(--text);
+    }
 
-  /* S8 bench */
-  .bars{display:flex;flex-direction:column;gap:7px}
-  .bar{display:grid;grid-template-columns:230px 1fr 64px;gap:12px;align-items:center;font-size:13px}
-  .bar .track{height:18px;border-radius:6px} .bar .fill{border-radius:6px}
-  .bar .val{font-family:var(--mono);font-weight:700;text-align:right}
-  .vs{display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center;text-align:center}
-  .vs .big{font-family:var(--mono);font-size:40px;font-weight:700;line-height:1}
-  .vs small{display:block;color:var(--mute);font-size:12px;margin-top:6px}
-  .fine{font-size:11px;color:var(--mute);line-height:1.45}
+    .brand-badge {
+      width: 2.1rem;
+      height: 2.1rem;
+      border-radius: 0.55rem;
+      background: linear-gradient(135deg, var(--cyan), var(--emerald), var(--violet));
+      color: #04060a;
+      font-weight: 800;
+      font-size: 0.85rem;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
 
-  /* S9 cta */
-  .term{font-family:var(--mono);font-size:14px;line-height:1.8;padding:16px 20px;width:640px;text-align:left}
-  .term .p{color:var(--t0)} .term .c{color:var(--mute)}
-  .pills{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:18px}
-  .pill{font-family:var(--mono);font-size:12px;padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:#cbd5e1}
+    .brand-name {
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      font-size: 1.05rem;
+    }
 
-  /* controls */
-  #ctrl{position:fixed;left:0;right:0;bottom:0;height:64px;display:flex;flex-direction:column;justify-content:center;gap:7px;padding:0 22px;background:rgba(6,8,13,.92);border-top:1px solid var(--line);z-index:20}
-  #bar{position:relative;height:6px;border-radius:99px;background:rgba(255,255,255,.07);cursor:pointer}
-  #prog{position:absolute;inset:0 auto 0 0;width:0;border-radius:99px;background:linear-gradient(90deg,var(--tm1),var(--t0),var(--t1),var(--t2))}
-  .tick{position:absolute;top:-2px;width:2px;height:10px;background:rgba(255,255,255,.25)}
-  .crow{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:12px;color:var(--dim)}
-  .crow .l,.crow .rr{display:flex;align-items:center;gap:8px}
-  button{font-family:var(--mono);font-size:12px;background:rgba(255,255,255,.04);color:#e2e8f0;border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
-  button:hover{border-color:rgba(0,242,254,.5);color:#fff}
-  button.on{background:rgba(0,242,254,.15);border-color:rgba(0,242,254,.6);color:var(--t1)}
-  #chap{color:#fff;font-weight:700}
-  #startOverlay{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(3,4,8,.55);backdrop-filter:blur(3px);cursor:pointer}
-  #startOverlay div{font-family:var(--mono);font-size:15px;padding:16px 26px;border-radius:14px;border:1px solid rgba(0,242,254,.5);background:rgba(0,242,254,.1);color:var(--t1)}
-</style>
+    .brand-tag {
+      font-size: 0.72rem;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 242, 254, 0.35);
+      background: rgba(0, 242, 254, 0.08);
+      color: var(--cyan);
+    }
+
+    nav[aria-label="Primary"] ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+
+    nav[aria-label="Primary"] a {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 36px;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-decoration: none;
+      border: 1px solid transparent;
+      transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    nav[aria-label="Primary"] a:hover {
+      color: var(--text);
+      background: var(--surface-card);
+      border-color: var(--border);
+    }
+
+    /* Main Layout */
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 2.5rem 1.25rem 4.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 4.5rem;
+    }
+
+    section {
+      scroll-margin-top: 5.5rem;
+    }
+
+    .section-head {
+      margin-bottom: 1.75rem;
+      max-width: 780px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.25rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-card);
+      color: var(--cyan);
+      margin-bottom: 0.85rem;
+    }
+
+    .eyebrow-dot {
+      width: 0.45rem;
+      height: 0.45rem;
+      border-radius: 50%;
+      background: var(--cyan);
+      animation: pulse-dot 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    h1 {
+      margin: 0 0 1rem;
+      font-size: clamp(2.1rem, 5vw, 3.8rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+    }
+
+    .gradient-accent {
+      background: linear-gradient(90deg, #ffffff 0%, var(--cyan) 50%, var(--emerald) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    h2 {
+      margin: 0 0 0.6rem;
+      font-size: clamp(1.5rem, 3vw, 2.1rem);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+
+    h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1.12rem;
+      line-height: 1.3;
+    }
+
+    .lead {
+      margin: 0;
+      font-size: clamp(1rem, 1.8vw, 1.18rem);
+      color: var(--text-muted);
+      max-width: 720px;
+    }
+
+    /* Hero */
+    .hero {
+      padding-top: 0.75rem;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.85rem;
+      margin: 1.75rem 0 2.25rem;
+    }
+
+    .btn-primary, .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      min-block-size: 44px;
+      padding: 0.65rem 1.25rem;
+      border-radius: 0.75rem;
+      font-weight: 600;
+      font-size: 0.92rem;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--cyan), #38bdf8);
+      color: #031017;
+      border: 1px solid rgba(0, 242, 254, 0.6);
+    }
+
+    .btn-secondary {
+      background: var(--surface-card);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+    }
+
+    .btn-primary:hover, .btn-secondary:hover {
+      transform: translateY(-1px);
+    }
+
+    /* Cards & Grids */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.15rem;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 1rem;
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(23, 28, 46, 0.78), rgba(13, 16, 24, 0.92));
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      padding: 1.35rem;
+      box-shadow: 0 20px 45px -24px rgba(0, 0, 0, 0.8);
+    }
+
+    .card.t0 { border-top: 3px solid var(--violet); }
+    .card.t1 { border-top: 3px solid var(--cyan); }
+    .card.t2 { border-top: 3px solid var(--amber); }
+    .card.emerald { border-top: 3px solid var(--emerald); }
+
+    .tier-pill {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 0.18rem 0.55rem;
+      border-radius: 0.45rem;
+      margin-bottom: 0.7rem;
+    }
+
+    .pill-violet { background: rgba(168, 85, 247, 0.16); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); }
+    .pill-cyan { background: rgba(0, 242, 254, 0.14); color: #67e8f9; border: 1px solid rgba(0, 242, 254, 0.4); }
+    .pill-amber { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .pill-emerald { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
+
+    .metric-big {
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0.25rem 0;
+    }
+
+    .muted {
+      color: var(--text-muted);
+      font-size: 0.92rem;
+    }
+
+    .card ul {
+      margin: 0.85rem 0 0;
+      padding-left: 1.15rem;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .card li + li {
+      margin-top: 0.4rem;
+    }
+
+    /* Cascade Flow Bar */
+    .cascade-flow {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .flow-node {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.85rem;
+      padding: 1rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .flow-step {
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    /* Interactive Cascade Simulator */
+    .sim-panel {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 1.15rem;
+      padding: 1.5rem;
+    }
+
+    .sim-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-bottom: 1.35rem;
+    }
+
+    .sim-btn {
+      min-block-size: 44px;
+      padding: 0.55rem 1rem;
+      border-radius: 0.65rem;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-card);
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .sim-btn:hover {
+      color: var(--text);
+      border-color: rgba(0, 242, 254, 0.5);
+    }
+
+    .sim-btn[aria-pressed="true"] {
+      background: rgba(0, 242, 254, 0.14);
+      color: var(--cyan);
+      border-color: var(--cyan);
+    }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.1rem;
+    }
+
+    .sim-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 0.85rem;
+      padding: 1.1rem;
+    }
+
+    .sim-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      margin-bottom: 0.45rem;
+      display: block;
+    }
+
+    .conf-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: #1e293b;
+      overflow: hidden;
+      margin: 0.65rem 0;
+    }
+
+    .conf-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--cyan), var(--emerald));
+      transition: width 0.3s ease;
+    }
+
+    .trace-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-top: 0.6rem;
+    }
+
+    /* Responsive Accessible Table */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 1rem;
+      background: var(--surface);
+      container-type: inline-size;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.9rem;
+      text-align: left;
+    }
+
+    caption {
+      padding: 0.9rem 1.1rem;
+      text-align: left;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--text);
+      background: var(--surface-card);
+      border-bottom: 1px solid var(--border);
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+    }
+
+    thead th {
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+
+    tbody th, tbody td {
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--surface);
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .highlight-val {
+      color: var(--cyan);
+      font-weight: 700;
+    }
+
+    .good-val {
+      color: var(--emerald);
+      font-weight: 700;
+    }
+
+    @container (width < 680px) {
+      table, thead, tbody, tr, th, td {
+        display: block;
+      }
+
+      thead {
+        display: none;
+      }
+
+      tbody tr {
+        margin: 0.85rem;
+        border: 1px solid var(--border-strong);
+        border-radius: 0.75rem;
+        background: var(--surface-card);
+        overflow: hidden;
+      }
+
+      tbody th {
+        position: static;
+        background: var(--surface-elevated);
+        border-bottom: 1px solid var(--border);
+        white-space: normal;
+      }
+
+      tbody td {
+        border-bottom: 1px solid var(--border);
+      }
+
+      table {
+        --label-2: "Mode";
+        --label-3: "Score";
+        --label-4: "Overall Acc";
+        --label-5: "Breakdown";
+        --label-6: "Calibration (ECE)";
+        --label-7: "Latency (p50 / mean)";
+      }
+
+      td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 700; color: var(--text-muted); }
+      td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 700; color: var(--text-muted); }
+      td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 700; color: var(--text-muted); }
+      td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 700; color: var(--text-muted); }
+      td:nth-child(6)::before { content: var(--label-6) ": "; font-weight: 700; color: var(--text-muted); }
+      td:nth-child(7)::before { content: var(--label-7) ": "; font-weight: 700; color: var(--text-muted); }
+    }
+
+    /* Code Blocks & Copy Button */
+    .code-card {
+      background: #0a0d14;
+      border: 1px solid var(--border-strong);
+      border-radius: 0.9rem;
+      overflow: hidden;
+    }
+
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 1rem;
+      background: var(--surface-card);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .copy-btn {
+      min-block-size: 32px;
+      padding: 0.25rem 0.7rem;
+      border-radius: 0.45rem;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+
+    pre {
+      margin: 0;
+      padding: 1rem;
+      overflow-x: auto;
+      font-size: 0.83rem;
+      line-height: 1.55;
+      color: #e2e8f0;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 2rem 1.25rem 3rem;
+      max-width: 1200px;
+      margin: 0 auto;
+      color: var(--text-muted);
+      font-size: 0.86rem;
+    }
+
+    @media (pointer: coarse) {
+      nav[aria-label="Primary"] a,
+      .copy-btn {
+        min-block-size: 44px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      .eyebrow-dot,
+      .conf-fill,
+      .btn-primary,
+      .btn-secondary {
+        animation: none;
+        transition: none;
+      }
+    }
+  </style>
 </head>
 <body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
 
-<div id="wrap">
-<div id="stage">
-  <canvas id="ambient" width="1280" height="720"></canvas>
-  <div class="brand"><div class="logo">G0</div><b>Gevva0</b><span>· Cascading Decision Engine</span></div>
-  <div class="tierdots" id="tierdots">
-    <span data-c="--tm1">T-1</span><span data-c="--t0">T0</span><span data-c="--t1">T1</span><span data-c="--t2">T2</span>
-  </div>
-
-  <!-- ============ S0 HOOK ============ -->
-  <section class="scene" id="s0">
-    <div class="r kicker c-t1" data-at="0.2" style="border-color:rgba(0,242,254,.4)">Introducing Gevva0</div>
-    <h1 class="r" data-at="0.6">Stop generating tokens.</h1>
-    <h1 class="r grad" data-at="1.4">Start locking verdicts.</h1>
-    <p class="r sub" data-at="2.4">A local <b>4-Tier Cascading Decision Engine</b>. Each request stops at the cheapest tier that can answer it with confidence. Only the hard cases reach the full LLM.</p>
-    <div class="hero-tiers">
-      <div class="ht r zoom" data-at="3.6" style="border-color:rgba(168,85,247,.45)"><div class="n c-tm1">TIER −1 · RULES</div><div class="v">&lt; 50 µs</div><div class="d">Static routing rules</div></div>
-      <div class="ht r zoom" data-at="4.0" style="border-color:rgba(16,185,129,.45)"><div class="n c-t0">TIER 0 · MARKOV</div><div class="v">&lt; 3 ms</div><div class="d">Absorbing chains · 768D</div></div>
-      <div class="ht r zoom" data-at="4.4" style="border-color:rgba(0,242,254,.45)"><div class="n c-t1">TIER 1 · FAST-PATH</div><div class="v">37 ms</div><div class="d">K=64 logit scoring</div></div>
-      <div class="ht r zoom" data-at="4.8" style="border-color:rgba(245,158,11,.45)"><div class="n c-t2">TIER 2 · CoT</div><div class="v">256 tok</div><div class="d">Hot-KV reasoning</div></div>
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#main-content" class="brand">
+        <span class="brand-badge mono" aria-hidden="true">G0</span>
+        <span class="brand-name">Gevva0</span>
+        <span class="brand-tag mono">3-Tier + LUMEN</span>
+      </a>
+      <nav aria-label="Primary">
+        <ul>
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#simulator">Cascade Trace</a></li>
+          <li><a href="#benchmarks">Benchmarks</a></li>
+          <li><a href="#demos">Demos</a></li>
+          <li><a href="#quickstart">Quick Start</a></li>
+        </ul>
+      </nav>
     </div>
-  </section>
+  </header>
 
-  <!-- ============ S1 TRILEMMA ============ -->
-  <section class="scene" id="s1">
-    <div class="r kicker c-bad" data-at="0.1" style="border-color:rgba(244,63,94,.4)">The Decision Trilemma</div>
-    <h2 class="r" data-at="0.4">Accurate, fast, or cheap. Until now, pick two.</h2>
-    <div class="card r" data-at="1.2" style="width:100%;margin-top:22px;padding:6px 0">
-      <div class="lane"><div class="nm">Frontier reasoning LLM<small>Claude Opus 4.6 Thinking · JevBench</small></div><div class="track"><div class="fill" id="l1" style="background:linear-gradient(90deg,#f43f5e,#fb7185)"></div></div><div class="ms c-bad" id="l1v">0 ms</div></div>
-      <div class="lane"><div class="nm">Small 4B decider<small>Imajev-4B · JevBench #1 entrant</small></div><div class="track"><div class="fill" id="l2" style="background:linear-gradient(90deg,#64748b,#94a3b8)"></div></div><div class="ms" id="l2v" style="color:#cbd5e1">0 ms</div></div>
-      <div class="lane"><div class="nm">Gevva0 · 4-Tier Cascade<small>Gemma 4 26B-A4B · single local GPU</small></div><div class="track"><div class="fill" id="l3" style="background:linear-gradient(90deg,var(--t0),var(--t1))"></div></div><div class="ms c-t1" id="l3v">0 ms</div></div>
-    </div>
-    <div class="r fine" data-at="1.6" style="align-self:flex-end;margin-top:6px">Median (p50) latency, log scale. Source: JevBench report, Oct 2026.</div>
-    <div class="tri">
-      <div class="card r" data-at="5.2"><h4 class="c-bad">Frontier LLMs</h4><p>Accurate on complex policy, but 1,500–25,000 ms per call and $5–$40 per 1,000 decisions.</p></div>
-      <div class="card r" data-at="5.8"><h4 style="color:#cbd5e1">Small classifiers</h4><p>Answer in 100–350 ms, but break down on multi-hop policy, temporal math, and prompt injection.</p></div>
-      <div class="card r" data-at="6.4" style="border-color:rgba(0,242,254,.4)"><h4 class="c-t1">Gevva0</h4><p>Intelligence 84.62 vs Opus 83.90, at a 44 ms median, on hardware you own, with no API bill.</p></div>
-    </div>
-  </section>
+  <main>
+    <div id="sr-status" class="visually-hidden" aria-live="polite"></div>
 
-  <!-- ============ S2 CASCADE ============ -->
-  <section class="scene" id="s2">
-    <div class="r kicker c-t0" data-at="0.1" style="border-color:rgba(16,185,129,.4)">The Cascade</div>
-    <h2 class="r" data-at="0.3">Exit at the earliest tier that's sure.</h2>
-    <canvas id="cascadeCanvas" width="1150" height="360" class="r" data-at="0.8"></canvas>
-    <div class="exitstats">
-      <div class="es r" data-at="1.4"><div class="k c-tm1">TIER −1 · ROUTED</div><div class="v" id="cs0">0</div><div class="d">rule matches · 0 direct exits</div></div>
-      <div class="es r" data-at="1.6"><div class="k c-t0">TIER 0 · EXIT_0</div><div class="v" id="cs1">0</div><div class="d">5.0% · 100% accurate · 16.5 ms</div></div>
-      <div class="es r" data-at="1.8"><div class="k c-t1">TIER 1 · FAST-PATH</div><div class="v" id="cs2">0</div><div class="d">77.9% · 91.4% acc · 37 ms</div></div>
-      <div class="es r" data-at="2.0"><div class="k c-t2">TIER 2 · CoT</div><div class="v" id="cs3">0</div><div class="d">17.1% · 75.6% acc · 256 tok</div></div>
-    </div>
-  </section>
+    <!-- HERO -->
+    <section class="hero">
+      <div class="eyebrow mono">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        Local 3-Tier Neuro-Symbolic Decision Engine
+      </div>
+      <h1 id="main-content" tabindex="-1">
+        Stop generating tokens.<br>
+        <span class="gradient-accent">Start locking verdicts.</span>
+      </h1>
+      <p class="lead">
+        <strong>Gevva0 (G0)</strong> fuses <strong>Project LUMEN</strong>'s deterministic concept-bottleneck invariants with
+        <strong>Gemma 4 26B-A4B</strong>'s <code>K=64</code> Dynamic Sparse Logit Micro-Head—delivering calibrated,
+        domain-verified decisions in <strong>~50 ms</strong> on a single local GPU with zero cloud API cost.
+      </p>
 
-  <!-- ============ S3 TIER -1 ============ -->
-  <section class="scene" id="s3">
-    <div class="split">
-      <div class="side">
-        <div class="r kicker c-tm1" data-at="0.1" style="border-color:rgba(168,85,247,.4)">Tier −1 · Static Rules</div>
-        <h2 class="r" data-at="0.3">Routing in microseconds. No GPU involved.</h2>
-        <p class="r sub" data-at="0.9">Pre-compiled regex and keyword rules from <span class="mono c-tm1">RoutingRules/*.json</span> run in under 50 µs and hot-reload without restarting the model.</p>
-        <div class="bul">
-          <div class="r left" data-at="1.6"><span><b class="c-tm1">FORCE_COT</b>: temporal and financial math, probability, stoichiometry go straight to Tier 2</span></div>
-          <div class="r left" data-at="2.0"><span><b class="c-tm1">SKIP_TIER0</b>: boolean logic, API schemas, and long legal text skip the embedding model, which handles them poorly</span></div>
-          <div class="r left" data-at="2.4"><span><b class="c-tm1">0 DIRECT_EXIT</b> rules during benchmarks, so every scored answer comes from a model</span></div>
+      <div class="hero-actions">
+        <a href="#quickstart" class="btn-primary">Run Locally with uv</a>
+        <a href="#benchmarks" class="btn-secondary">Inspect Benchmark Telemetry</a>
+      </div>
+
+      <div class="grid-4">
+        <article class="card t0">
+          <span class="tier-pill pill-violet mono">Tier 0 · CPU</span>
+          <div class="metric-big mono">&lt; 50 µs</div>
+          <h3>Static Rules Gateway</h3>
+          <p class="muted">Zero-GPU regex &amp; predicate routing for instant exits and CoT escalation flags.</p>
+        </article>
+        <article class="card t1">
+          <span class="tier-pill pill-cyan mono">Tier 1 · GPU Fast-Path</span>
+          <div class="metric-big mono">~50–64 ms</div>
+          <h3>LUMEN + Gemma 4 Fusion</h3>
+          <p class="muted">1,000 PoUs + Domain Cartridges fused with Gemma 4's <code>K=64</code> sparse logit head.</p>
+        </article>
+        <article class="card t2">
+          <span class="tier-pill pill-amber mono">Tier 2 · Hot-KV</span>
+          <div class="metric-big mono">&le; 512 tok</div>
+          <h3>Bounded CoT Rescue</h3>
+          <p class="muted">Reuses Tier 1's active KV-cache (<code>reuse_kv=True</code>) for hard math and policy proofs.</p>
+        </article>
+        <article class="card emerald">
+          <span class="tier-pill pill-emerald mono">JevBench v1.6.1</span>
+          <div class="metric-big mono">90.83%</div>
+          <h3>Cascade Accuracy</h3>
+          <p class="muted"><strong>88.57</strong> fast-path score and <strong>0.0509 ECE</strong> calibration on consumer hardware.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- WHY GEVVA0 + 3-TIER ARCHITECTURE -->
+    <section id="architecture">
+      <div class="section-head">
+        <h2>The Upgraded 3-Tier Architecture</h2>
+        <p class="lead">
+          Earlier G0 releases kept embedding manifolds and LLM scoring isolated. The upgraded engine merges
+          <strong>LUMEN</strong> directly into <strong>Tier 1</strong>, simplifying the cascade to three cohesive tiers.
+        </p>
+      </div>
+
+      <div class="cascade-flow" aria-label="Three-tier escalation pipeline">
+        <div class="flow-node">
+          <span class="flow-step mono">Step 1 · Tier 0</span>
+          <strong>Static Rules &amp; Routing</strong>
+          <span class="muted">Evaluates <code>RoutingRules/</code> predicates in &lt; 50 µs. Exits on exact policy matches or flags <code>FORCE_COT</code>.</span>
+        </div>
+        <div class="flow-node">
+          <span class="flow-step mono">Step 2 · Tier 1</span>
+          <strong>LUMEN Fused with Gemma 4</strong>
+          <span class="muted">Blends 1,000-PoU bank + active Cartridge + 5-tick CA + AMC with Gemma 4 <code>K=64</code> logits via Platt fusion.</span>
+        </div>
+        <div class="flow-node">
+          <span class="flow-step mono">Step 3 · Tier 2</span>
+          <strong>Gemma 4 Bounded CoT</strong>
+          <span class="muted">Triggered only on low confidence or high entropy. Continues from hot KV-cache with full vocabulary restored.</span>
         </div>
       </div>
-      <div class="card panel r zoom" data-at="0.8">
-        <div class="phead"><span class="c-tm1">● Tier −1 Rule Evaluator</span><span class="badge c-tm1" style="border-color:rgba(168,85,247,.5)" id="rtime">0.000 ms</span></div>
-        <div class="q" id="rq"></div>
-        <div class="rule" id="rr0"><span>P1 · Temporal, Rate-Limiting &amp; Financial Arithmetic</span><span>FORCE_COT</span></div>
-        <div class="rule" id="rr1"><span>P2 · Probabilistic &amp; Statistical Reasoning</span><span>FORCE_COT</span></div>
-        <div class="rule" id="rr2"><span>P3 · Nested Boolean &amp; Symbolic Logic</span><span>SKIP_TIER0</span></div>
-        <div class="rule" id="rr3"><span>P6 · Hierarchical Legal &amp; Policy (≥100 words)</span><span>SKIP_TIER0</span></div>
-        <div class="mono" style="font-size:11px;color:var(--mute)" id="rregex">regex: \b(Give probabilities|conditional probability|Bayes|false-positive rate|base rate|…)\b</div>
-        <div class="acts"><div class="act" id="ra0">DIRECT_EXIT</div><div class="act" id="ra1">FORCE_COT</div><div class="act" id="ra2">SKIP_TIER0</div><div class="act" id="ra3">EVALUATE_ALL</div></div>
-      </div>
-    </div>
-  </section>
 
-  <!-- ============ S4 TIER 0 ============ -->
-  <section class="scene" id="s4">
-    <div class="split" style="grid-template-columns:1fr 1.15fr">
-      <div class="side">
-        <div class="r kicker c-t0" data-at="0.1" style="border-color:rgba(16,185,129,.4)">Tier 0 · Absorbing Markov Chains</div>
-        <h2 class="r" data-at="0.3">Geometry instead of generation.</h2>
-        <p class="r sub" data-at="0.9">The query is embedded with <b>EmbeddingGemma 2</b> (740M params, 768D). It then takes a random walk across domain landmarks until it lands in one of the candidate answers, and the landing probabilities are computed in closed form.</p>
-        <div class="eq r" data-at="1.6">B = (I − Q)<sup>−1</sup> R</div>
-        <div class="r fine" data-at="1.8" style="margin-top:4px">Q: landmark→landmark transitions · R: landmark→answer absorption · final = 0.65·cosine + 0.35·Markov</div>
-        <div class="bul" style="margin-top:14px">
-          <div class="r left" data-at="7.0"><span>JevBench: <b class="c-t0">12 / 12</b> early exits correct, 16.5 ms p50</span></div>
-          <div class="r left" data-at="7.5"><span>Decision Index 0.3: all <b class="c-t0">344 / 344</b> out-of-domain items correctly passed up to Tier 1, <b>zero</b> false exits</span></div>
-        </div>
-      </div>
-      <div class="card panel r zoom" data-at="0.6">
-        <div class="phead"><span class="c-t0">● 768D Domain Manifold</span><span class="badge c-t0" style="border-color:rgba(16,185,129,.5)" id="m0time">embedding…</span></div>
-        <svg id="markov" viewBox="0 0 560 270"></svg>
-        <div class="guards">
-          <div class="guard" id="g0"><span>① Structural option &amp; negation guard</span><span class="st">0.0 ms</span></div>
-          <div class="guard" id="g1"><span>② Landmark proximity d<sub>min</sub> ≤ 0.22</span><span class="st" id="g1v">—</span></div>
-          <div class="guard" id="g2"><span>③ Entropy H ≤ 0.45 · margin Δ ≥ 0.25</span><span class="st" id="g2v">—</span></div>
-        </div>
-      </div>
-    </div>
-  </section>
+      <div class="grid-3">
+        <article class="card t0">
+          <span class="tier-pill pill-violet mono">Tier 0 · src/gevva0/rules.py</span>
+          <h3>Static Rules &amp; Route Gateway</h3>
+          <p class="muted">Pre-compiled predicates in <code>RoutingRules/routing_rules.json</code> evaluate before touching GPU memory.</p>
+          <ul>
+            <li><code>DIRECT_EXIT</code> for deterministic statutory/static rules in &lt; 50 µs.</li>
+            <li><code>FORCE_COT_*</code> tokens budget flags for shift math or Bayesian tables.</li>
+            <li>Zero VRAM or tensor overhead on the routing check.</li>
+          </ul>
+        </article>
 
-  <!-- ============ S5 TIER 1 ============ -->
-  <section class="scene" id="s5">
-    <div class="split" style="grid-template-columns:1fr 1fr">
-      <div class="side">
-        <div class="r kicker c-t1" data-at="0.1" style="border-color:rgba(0,242,254,.4)">Tier 1 · Fast-Path</div>
-        <h2 class="r" data-at="0.3">One forward pass. Zero tokens generated.</h2>
-        <p class="r sub" data-at="0.9">Gemma 4 26B-A4B (MoE, 4B active) reads the answer-letter logits directly from a single forward pass. The scores are auto-calibrated with Platt temperature scaling, so the confidence values can be trusted.</p>
-        <p class="r sub" data-at="2.2" style="font-size:15px">Only 52 tokens matter: <span class="mono c-t1">' A'…' Z'</span> and <span class="mono c-t1">'A'…'Z'</span>. So we patched the output head to project onto a <b class="c-t1">64-row slice</b> instead of the full <b>262,144-token</b> vocabulary.</p>
-        <div class="row r" data-at="6.6" style="margin-top:22px;align-items:flex-end;gap:26px">
-          <div><div class="fine">Pac-Man p50, full vocab</div><div class="mono strike" id="old37" style="font-size:34px;font-weight:700">37.0 ms</div></div>
-          <div><div class="fine">with K=64 micro-head</div><div class="bigms" id="ms315">33.0</div></div>
-        </div>
-      </div>
-      <div class="card panel r zoom" data-at="0.6">
-        <div class="phead"><span class="c-t1">● Output projection z = h·Wᵀ</span><span class="badge c-t1" style="border-color:rgba(0,242,254,.5)" id="vrows">262,144 rows</span></div>
-        <canvas id="vocab" width="520" height="130"></canvas>
-        <div class="fine" style="margin-top:-4px">each cell = 64 vocabulary rows · 4,096 cells</div>
-        <div class="k64" id="k64"></div>
-        <div class="mono r" data-at="5.4" style="font-size:13px;color:#a5f3fc">−99.98% output-head GEMV · ≈5 ms saved per decision</div>
-        <div class="pbar r" data-at="7.2"><span>[A] East · power pellet</span><div class="track"><div class="fill" id="pb0" style="background:linear-gradient(90deg,var(--t1),var(--t0))"></div></div><span class="mono c-t1" id="pv0">0%</span></div>
-        <div class="pbar r" data-at="7.3"><span>[B] North · hallway</span><div class="track"><div class="fill" id="pb1" style="background:rgba(255,255,255,.25)"></div></div><span class="mono" id="pv1">0%</span></div>
-        <div class="pbar r" data-at="7.4"><span>[C] Reverse</span><div class="track"><div class="fill" id="pb2" style="background:rgba(255,255,255,.25)"></div></div><span class="mono" id="pv2">0%</span></div>
-      </div>
-    </div>
-  </section>
+        <article class="card t1">
+          <span class="tier-pill pill-cyan mono">Tier 1 · tier1_lumen.py + sparse_logits.py</span>
+          <h3>LUMEN Fused with Gemma 4</h3>
+          <p class="muted">Neuro-symbolic invariant verification fused directly with single-pass LLM logit extraction.</p>
+          <ul>
+            <li><strong>1,000-PoU Bank:</strong> <code>pou_bank_1000.safetensors</code> evaluated in &lt; 2 ms via <code>torch.bmm</code>.</li>
+            <li><strong>Domain Cartridges:</strong> Hot-swappable BF16 probes, 5-tick CA lateral inhibition vetoes, and 100-landmark AMC gates.</li>
+            <li><strong>K=64 Sparse Micro-Head:</strong> Cuts Gemma 4's 262,144-vocab output GEMV FLOPs by <strong>99.98%</strong>.</li>
+          </ul>
+        </article>
 
-  <!-- ============ S6 TIER 2 ============ -->
-  <section class="scene" id="s6">
-    <div class="split" style="grid-template-columns:1fr 1.1fr">
-      <div class="side">
-        <div class="r kicker c-t2" data-at="0.1" style="border-color:rgba(245,158,11,.4)">Tier 2 · Bounded Chain-of-Thought</div>
-        <h2 class="r" data-at="0.3">Reason only when it pays off.</h2>
-        <p class="r sub" data-at="0.9">When Tier 1 confidence is low, or a rule says <span class="mono c-tm1">FORCE_COT</span>, the full LLM continues from the <b>KV cache Tier 1 already filled</b>. The prompt is never processed twice. It writes up to 256 tokens of reasoning (max_cot_tokens=256), then reads a calibrated answer.</p>
-        <div class="bul">
-          <div class="r left" data-at="2.0"><span>The full vocabulary is restored only for the reasoning step (<span class="mono">full_vocab_scope()</span>)</span></div>
-          <div class="r left" data-at="2.4"><span>Up to <b class="c-t2">30%</b> faster on long-context CoT</span></div>
-          <div class="r left" data-at="2.8"><span>Probability accuracy <b>70% → 80%</b>; 41 hard JevBench items handled</span></div>
-          <div class="r left" data-at="3.2"><span>Asymmetric audit: quotes are extracted <i>after</i> the verdict is locked, so they can't change it</span></div>
-        </div>
+        <article class="card t2">
+          <span class="tier-pill pill-amber mono">Tier 2 · src/gevva0/engine.py</span>
+          <h3>Hot-KV Bounded CoT</h3>
+          <p class="muted">Reserves autoregressive generation strictly for genuinely ambiguous or multi-step reasoning edge cases.</p>
+          <ul>
+            <li><strong>Zero Duplicate Prefill:</strong> Reuses Tier 1's populated KV-cache (<code>reuse_kv=True</code>).</li>
+            <li><strong>Dynamic Full-Vocab Scope:</strong> Temporarily unhooks the <code>K=64</code> micro-head during reasoning, then restores it.</li>
+            <li><strong>Post-Decision Audit:</strong> Extracts verbatim rationale without poisoning the locked verdict.</li>
+          </ul>
+        </article>
       </div>
-      <div class="card panel r zoom" data-at="0.6">
-        <div class="phead"><span class="c-t2">● Hot-KV continuation</span><span class="badge c-t2" style="border-color:rgba(245,158,11,.5)">reuse_kv=True</span></div>
-        <div class="fine">Gevva0: Tier 1 prefill <span class="c-t1">■</span> → CoT continues in place <span class="c-t2">■</span></div>
-        <div class="kv" id="kvA"></div>
-        <div class="fine">Naive: re-run the whole prompt before reasoning <span class="c-bad">■</span></div>
-        <div class="kv" id="kvB"></div>
-        <div class="mono" style="font-size:11px;color:var(--mute);margin-top:4px">hard-opus-a-temporal_numeric-12 · shift rest-period violations</div>
-        <div class="scratch" id="scr"></div>
-        <div class="verdicts">
-          <div class="vd r" data-at="2.0" style="border-color:rgba(244,63,94,.4)">Tier 1 fast-path<b class="c-bad">C ✗</b></div>
-          <div class="vd r" data-at="10.0" style="border-color:rgba(16,185,129,.5)">Tier 2 verified<b class="c-t0">B ✓</b></div>
-        </div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ============ S7 DEMOS ============ -->
-  <section class="scene" id="s7">
-    <div class="r kicker c-t1" data-at="0.1" style="border-color:rgba(0,242,254,.4)">Three Demos · Try Them Locally</div>
-    <h2 class="r" data-at="0.3">From arcade reflexes to game-theory-optimal play.</h2>
-    <div class="demos">
-      <div class="card demo r zoom" data-at="0.9">
-        <div class="tg"><span class="chipx" style="background:var(--t1)">TIER 1</span><span class="chipx" style="background:var(--t2)">TIER 2</span><span class="chipx" style="background:#cbd5e1">GAME-LOOP BRIDGE</span></div>
-        <h3>Pac-Man</h3>
-        <canvas id="pac" width="360" height="150"></canvas>
-        <p>The rulebook stays pinned in KV cache. The next turn is decided while Pac-Man is still in the hallway, so it's ready by the junction with 0 ms wait.</p>
-        <div class="stat"><span>p50 latency</span><span><span style="color:var(--mute);text-decoration:line-through">37.0</span> <b class="c-t1" id="pacms">33 ms</b></span></div>
+    <!-- INTERACTIVE CASCADE SIMULATOR -->
+    <section id="simulator">
+      <div class="section-head">
+        <h2>Interactive Cascade Trace</h2>
+        <p class="lead">Inspect how Gevva0 resolves requests across Tier 0, Tier 1, and Tier 2.</p>
       </div>
-    </div>
-  </section>
 
-  <!-- ============ S8 BENCHMARKS ============ -->
-  <section class="scene" id="s8">
-    <div class="r kicker c-t1" data-at="0.1" style="border-color:rgba(0,242,254,.4)">Benchmarks · JevBench v1.6.1 &amp; Decision Index 0.3</div>
-    <h2 class="r" data-at="0.3">Frontier-level intelligence at a 44 ms median.</h2>
-    <div class="split" style="margin-top:22px;grid-template-columns:1.25fr 1fr">
-      <div class="card panel r" data-at="0.8">
-        <div class="phead"><span class="c-t1">● JevBench composite (N=240, raw)</span><span class="fine">intelligence · calibration · speed · cost</span></div>
-        <div class="bars" id="jbars"></div>
-        <div class="fine">GPU-adjusted: 81.40 fast-path / 80.71 cascade (raw 87.34 / 86.60). Gevva0 rows scored with official composite scorer.</div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:16px">
-        <div class="card panel r" data-at="4.0">
-          <div class="phead"><span class="c-t0">● Intelligence (chance-corrected)</span></div>
-          <div class="vs">
-            <div><div class="big c-t1" id="iv0">0</div><small>Gevva0 cascade<br><b class="c-t1">44 ms</b> p50 · local</small></div>
-            <div class="mono" style="color:var(--mute)">vs</div>
-            <div><div class="big" style="color:#cbd5e1" id="iv1">0</div><small>Claude Opus 4.6 Thinking<br><b class="c-bad">4,850 ms</b> p50 · cloud</small></div>
+      <div class="sim-panel">
+        <div class="sim-controls" role="group" aria-label="Select cascade example">
+          <button type="button" class="sim-btn" data-scenario="t0" aria-pressed="false">Tier 0: Static Rule Exit</button>
+          <button type="button" class="sim-btn" data-scenario="t1" aria-pressed="true">Tier 1: LUMEN + Gemma 4 Fusion</button>
+          <button type="button" class="sim-btn" data-scenario="t2" aria-pressed="false">Tier 2: Hot-KV CoT Rescue</button>
+        </div>
+
+        <div class="sim-grid">
+          <div class="sim-box">
+            <span class="sim-label mono">Incoming Request</span>
+            <p id="sim-prompt" class="mono" style="margin:0; font-size:0.86rem;"></p>
+            <div class="trace-meta mono" id="sim-signals"></div>
+          </div>
+          <div class="sim-box">
+            <span class="sim-label mono">Cascade Execution &amp; Verdict</span>
+            <div style="display:flex; justify-content:space-between; align-items:baseline; gap:0.5rem;">
+              <strong id="sim-verdict" style="color:var(--emerald);"></strong>
+              <span id="sim-conf-label" class="mono" style="font-size:0.85rem; color:var(--cyan);"></span>
+            </div>
+            <div class="conf-track" aria-hidden="true">
+              <div id="sim-conf-bar" class="conf-fill" style="width:94%;"></div>
+            </div>
+            <p id="sim-detail" class="muted" style="margin:0.35rem 0 0;"></p>
+            <div class="trace-meta mono" id="sim-metrics"></div>
           </div>
         </div>
-        <div class="card panel r" data-at="6.0">
-          <div class="phead"><span class="c-tm1">● Decision Index 0.3 (N=350)</span><span class="fine">score · p50</span></div>
-          <div class="bars" id="dbars"></div>
+      </div>
+    </section>
+
+    <!-- BENCHMARKS -->
+    <section id="benchmarks">
+      <div class="section-head">
+        <h2>Verified Benchmarks (2026-11-20)</h2>
+        <p class="lead">
+          Measured locally on <code>Gemma 4 26B-A4B-it Q4_K_XL</code> (<code>K=64</code> Sparse Logit Head) fused with
+          <code>LUMEN</code> (1,000 PoUs + CA Lattice + AMC) from <code>benchmarks/latest_benchmarks_telemetry.json</code>.
+        </p>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="bench-table-caption" class="table-wrapper">
+        <table>
+          <caption id="bench-table-caption">Gevva0 + LUMEN benchmark telemetry across JevBench v1.6.1 and Decision Index 0.3</caption>
+          <thead>
+            <tr>
+              <th scope="col">Benchmark Suite</th>
+              <th scope="col">Mode</th>
+              <th scope="col">Score</th>
+              <th scope="col">Overall Acc</th>
+              <th scope="col">Breakdown</th>
+              <th scope="col">Calibration (ECE)</th>
+              <th scope="col">Latency (p50 / mean)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">JevBench v1.6.1 (N=240)</th>
+              <td>Fast-Path (Tier 1)</td>
+              <td class="highlight-val mono">88.57 <span class="muted">(82.41 GPU-Adj)</span></td>
+              <td class="mono">88.33%</td>
+              <td>Easy 100.0% · Std 95.83% · Hard 77.48% · Vision 100.0%</td>
+              <td class="mono">0.129</td>
+              <td class="mono">54.34 ms / 94.67 ms</td>
+            </tr>
+            <tr>
+              <th scope="row">JevBench v1.6.1 (N=240)</th>
+              <td>3-Tier Cascade (T0&rarr;T1&rarr;T2)</td>
+              <td class="highlight-val mono">87.36 <span class="muted">(81.34 GPU-Adj)</span></td>
+              <td class="good-val mono">90.83%</td>
+              <td>Easy 100.0% · Std 95.83% · <strong>Hard 82.88%</strong> · Vision 100.0%</td>
+              <td class="good-val mono">0.0509</td>
+              <td class="mono">50.09 ms / 615.06 ms</td>
+            </tr>
+            <tr>
+              <th scope="row">Decision Index 0.3 (N=350)</th>
+              <td>Fast-Path (Tier 1)</td>
+              <td class="mono">63.33</td>
+              <td class="mono">72.86%</td>
+              <td>Breadth Skill 63.33</td>
+              <td class="mono">—</td>
+              <td class="mono">64.33 ms / 85.18 ms</td>
+            </tr>
+            <tr>
+              <th scope="row">Decision Index 0.3 (N=350)</th>
+              <td>3-Tier Cascade (T0&rarr;T1&rarr;T2)</td>
+              <td class="highlight-val mono">65.89</td>
+              <td class="good-val mono">76.29%</td>
+              <td>Breadth Skill 65.89</td>
+              <td class="mono">—</td>
+              <td class="mono">143.61 ms / 479.56 ms</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE DEMOS -->
+    <section id="demos">
+      <div class="section-head">
+        <h2>Interactive Real-Time Demos</h2>
+        <p class="lead">
+          Each demo pairs Gevva0's <code>DecisionBridge</code> with a specialized LUMEN Domain Cartridge—and supports lightweight flags like <code>--no-pou-bank</code> and <code>--simulate</code>.
+        </p>
+      </div>
+
+      <div class="grid-3">
+        <article class="card t1">
+          <span class="tier-pill pill-cyan mono">demos/pacman</span>
+          <h3>Arcade Pac-Man</h3>
+          <p class="muted">
+            60 FPS pinned-prefix <code>DecisionBridge</code> using <code>PacMan_Strategy</code> and non-blocking
+            waypoint dispatch (<code>submit_async</code>) for 0 ms effective junction wait.
+          </p>
+          <ul>
+            <li>Default: <code>uv run python demos/pacman/run.py</code></li>
+            <li>GPU-free: <code>--simulate --mute</code></li>
+            <li>Flags: <code>--no-lumen</code>, <code>--no-pacman-cartridge</code>, <code>--no-cot</code>, <code>--speed</code>, <code>--fps</code></li>
+          </ul>
+        </article>
+
+        <article class="card emerald">
+          <span class="tier-pill pill-emerald mono">demos/blackjack</span>
+          <h3>American Blackjack</h3>
+          <p class="muted">
+            Absorbing Markov GTO engine using <code>American_Blackjack</code> with Hi-Lo Illustrious 18 True Count
+            index warps across <code>HIT</code>, <code>STAND</code>, <code>DOUBLE</code>, and <code>SPLIT</code>.
+          </p>
+          <ul>
+            <li>Default: <code>uv run python demos/blackjack/run.py</code></li>
+            <li>10x Fast Sim: <code>--sim --simulate</code></li>
+            <li>Flags: <code>--human</code>, <code>--no-lumen</code>, <code>--no-cartridge</code>, <code>--cot</code>, <code>--h17</code>, <code>--ndas</code></li>
+          </ul>
+        </article>
+
+        <article class="card t0">
+          <span class="tier-pill pill-violet mono">demos/chess</span>
+          <h3>Chess + Leela BT4 Blindspots</h3>
+          <p class="muted">
+            Searchless <code>Chess_Leela_BT4</code> + 128-PoU <code>Chess_Leela_BT4_Blindspots</code> Metacognitive Gate
+            with optional Gemma 4 commentary and UCI engine support (<code>uci_engine.py</code>).
+          </p>
+          <ul>
+            <li>Low-VRAM: <code>uv run python demos/chess/run.py --no-pou-bank --no-llm --cartridge Chess_Leela_BT4_Blindspots</code></li>
+            <li>UCI mode: <code>uv run python demos/chess/uci_engine.py --depth 4</code></li>
+            <li>Flags: <code>--no-pou-bank</code> (~1 GB saved), <code>--load-pou-bank</code>, <code>--simulate</code>, <code>--mode</code>, <code>--tc</code></li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- QUICK START & DECISION BRIDGE -->
+    <section id="quickstart">
+      <div class="section-head">
+        <h2>Quick Start &amp; DecisionBridge</h2>
+        <p class="lead">
+          Install Gevva0 alongside Project LUMEN, pull precompiled weights from Hugging Face, and integrate sub-60 ms decisions into your app or game loop.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="code-card">
+          <div class="code-head mono">
+            <span>1. Environment &amp; LUMEN Weights Setup</span>
+            <button type="button" class="copy-btn" data-copy-target="code-setup">Copy</button>
+          </div>
+          <pre id="code-setup"><code># Sync Gevva0 dependencies from uv.lock
+uv sync
+
+# Install portable LUMEN library &amp; fetch weights/cartridges
+uv pip install -e ../LUMEN
+hf download solvingSteve/LUMEN --local-dir ../LUMEN
+
+# Launch HTTP Decision Server &amp; Web Dashboard
+uv run python server.py</code></pre>
+        </div>
+
+        <div class="code-card">
+          <div class="code-head mono">
+            <span>2. DecisionBridge (src/gevva0/bridge.py)</span>
+            <button type="button" class="copy-btn" data-copy-target="code-bridge">Copy</button>
+          </div>
+          <pre id="code-bridge"><code>from gevva0.bridge import DecisionBridge, DecisionRequest
+
+bridge = DecisionBridge(
+    system_prompt="Select the optimal controller action.",
+    exclusive_cartridge="PacMan_Strategy",
+    lumen_load_pou_bank=False,
+)
+
+req = DecisionRequest(
+    state_text="Power pellet active, ghost 2 tiles ahead.",
+    options=["Chase ghost North", "Retreat South"],
+)
+res = bridge.decide(req)
+print(res.label, res.confidence, res.latency_ms, res.mode)</code></pre>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
+  </main>
 
-  <!-- ============ S9 ADOPT ============ -->
-  <section class="scene" id="s9">
-    <div class="logo r zoom" data-at="0.2" style="width:64px;height:64px;font-size:24px;border-radius:16px;margin-bottom:18px">G0</div>
-    <h1 class="r" data-at="0.5" style="font-size:58px">Put a cascade in front of your LLM.</h1>
-    <p class="r sub" data-at="1.2">Apache 2.0. Runs on one local GPU. No API keys, no data leaving the building, no per-token bill. Decisions and streaming chat share a single loaded model, so you don't need a second copy in VRAM.</p>
-    <div class="card term r" data-at="2.2" style="margin-top:24px">
-      <div><span class="p">❯</span> uv sync</div>
-      <div><span class="p">❯</span> uv run gevva0 serve --port 8000 <span class="c">  # decision UI at /ui · chat at /chat</span></div>
-      <div><span class="p">❯</span> uv run python demos/pacman/run.py</div>
-    </div>
-    <div class="pills">
-      <span class="pill r" data-at="3.2">engine.decide() · stateless REST</span>
-      <span class="pill r" data-at="3.4">DecisionBridge · 60 FPS loops</span>
-      <span class="pill r" data-at="3.6">Tier0DecisionBridge · sub-3 ms</span>
-      <span class="pill r" data-at="3.8">Vision via mmproj</span>
-    </div>
-  </section>
+  <footer>
+    <p style="margin:0 0 0.4rem;">
+      <strong>Gevva0 (G0)</strong> source code is licensed under <strong>Apache 2.0</strong> (<code>LICENSE</code>).
+      Precompiled <strong>Project LUMEN</strong> weights and cartridges (<code>solvingSteve/LUMEN</code>) are licensed separately under <strong>CC BY-NC 4.0</strong> with third-party notices for GPLv3 (<code>frozen_bt4.safetensors</code>) and CC BY 4.0 (D&amp;D SRD 5.2.1).
+    </p>
+    <p style="margin:0; color:var(--text-dim);">
+      Built for deterministic, local-first AI decision systems.
+    </p>
+  </footer>
 
-  <div id="caption"></div>
-</div>
-</div>
+  <script>
+    const SCENARIOS = {
+      t0: {
+        prompt: '"Inbound request: /healthz ping and statutory GDPR Article 17 erasure routing."',
+        signals: ['Tier 0 Predicate Match', '0 GPU Ops', '0 Tokens Generated'],
+        verdict: '[DIRECT_EXIT] Route -> Compliance_Erasure_Queue',
+        confLabel: '100.0% Deterministic',
+        confWidth: '100%',
+        detail: 'Matched compiled predicate in RoutingRules/routing_rules.json before touching GPU memory or KV-cache.',
+        metrics: ['Latency: 0.03 ms', 'Mode: tier0_rule', 'Tokens: 0']
+      },
+      t1: {
+        prompt: '"Front-loading washer door sensor reports UNLATCHED. Controller action?"',
+        signals: ['Cartridge: home_appliances', 'CA Lattice: 5-tick veto on [A]', 'Gemma 4 K=64 Sparse Head'],
+        verdict: '[B] Safe hold and lock until door latched',
+        confLabel: '97.4% Calibrated',
+        confWidth: '97.4%',
+        detail: 'LUMEN PoU interlocks + 5-tick Cellular Automata lateral inhibition fused with Gemma 4 K=64 micro-head logits in one forward pass.',
+        metrics: ['Latency: 48.2 ms', 'Mode: tier1_lumen', 'Tokens: 0']
+      },
+      t2: {
+        prompt: '"Multi-hop shift overlap + probabilistic Bayesian constraint check across 4 teams."',
+        signals: ['Tier 1 Margin Narrow -> Escalated', 'Hot-KV Reused (reuse_kv=True)', 'Full Vocab Restored'],
+        verdict: '[C] Schedule Team Beta + Contingency Hold',
+        confLabel: '91.8% CoT-Verified',
+        confWidth: '91.8%',
+        detail: 'Tier 2 continued directly from Tier 1\'s hot KV-cache with zero duplicate prefill, completing bounded tabular verification.',
+        metrics: ['Latency: 615.0 ms', 'Mode: cot_verified', 'Tokens: 184 <= 512']
+      }
+    };
 
-<div id="ctrl">
-  <div id="bar"><div id="prog"></div></div>
-  <div class="crow">
-    <div class="l">
-      <button id="bPlay">▶ Play</button>
-      <button id="bPrev">◀</button><button id="bNext">▶▶</button>
-      <span style="margin-left:6px">Act <span id="chapN">1</span>/10 · <span id="chap"></span></span>
-    </div>
-    <div class="rr">
-      <span id="tc">00:00 / 00:00</span>
-      <button id="bCap" class="on">CC</button>
-      <button id="bVoice">🔈 Narrate</button>
-      <button data-sp="1" class="sp on">1x</button><button data-sp="1.5" class="sp">1.5x</button><button data-sp="2" class="sp">2x</button>
-      <button id="bFs">⛶</button>
-    </div>
-  </div>
-</div>
-<div id="startOverlay"><div>▶ Click to play · Space pause · ←/→ scenes · F fullscreen · N narrate</div></div>
+    const statusRegion = document.getElementById('sr-status');
+    const simButtons = document.querySelectorAll('.sim-btn');
 
-<script>
-/* ---------- helpers ---------- */
-const $ = id => document.getElementById(id);
-const clamp = (x,a=0,b=1) => Math.max(a,Math.min(b,x));
-const prog = (t,a,b) => clamp((t-a)/(b-a));
-const ease = x => 1 - Math.pow(1-x,3);
-const lerp = (a,b,x) => a + (b-a)*x;
-const fmt = (n,d=0) => n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-function rng(seed){ return () => (seed = (seed*16807) % 2147483647) / 2147483647; }
+    function renderScenario(key) {
+      const data = SCENARIOS[key];
+      if (!data) return;
 
-/* ---------- scene definitions ---------- */
-const SCENES = [
-  {id:'s0', dur:9,  tier:-9, title:'Stop generating tokens',
-   cap:'Most AI decision systems generate a long answer just to pick one option. Gevva0 routes each decision through four tiers, and most never need to generate a single token.'},
-  {id:'s1', dur:11, tier:-9, title:'The decision trilemma',
-   cap:'Frontier models are accurate but take seconds and cost real money. Small models are quick but miss the hard cases. Gevva0 exceeds frontier intelligence (84.62 vs 83.90) at a 44 millisecond median.'},
-  {id:'s2', dur:12, tier:-9, title:'The 4-tier cascade',
-   cap:'Every request enters the cascade and exits at the first tier that is confident. On JevBench, 78 percent finish in the fast path and only 17 percent need full reasoning.'},
-  {id:'s3', dur:10, tier:-1, title:'Tier −1 · static rules',
-   cap:'Tier minus one runs pre-compiled rules in under 50 microseconds. They only route requests, so every benchmark answer still comes from a model.'},
-  {id:'s4', dur:12, tier:0,  title:'Tier 0 · absorbing Markov chains',
-   cap:'Tier zero embeds the query in 768-dimensional space and solves an absorbing Markov chain in closed form. Three guards make sure it only answers when it is safe to.'},
-  {id:'s5', dur:12, tier:1,  title:'Tier 1 · K=64 fast-path',
-   cap:'Tier one reads calibrated answer logits from one forward pass. Shrinking Gemma 4\'s output head from 262 thousand rows to 64 saves about 5 milliseconds per decision.'},
-  {id:'s6', dur:13, tier:2,  title:'Tier 2 · hot-KV chain-of-thought',
-   cap:'Hard cases escalate to bounded chain-of-thought with up to 256 tokens, continuing from the cache Tier one already built. Multi-step math and policy constraints get solved here.'},
-  {id:'s7', dur:12, tier:-9, title:'Three live demos',
-   cap:'Pac-Man runs on Tier one and two at a 33 millisecond median.'},
-  {id:'s8', dur:12, tier:-9, title:'Benchmarks',
-   cap:'On JevBench, Gevva0 exceeds Claude Opus 4.6 Thinking intelligence (84.62 vs 83.90) at a 44 millisecond median. On Decision Index 0.3, a 4-billion-active MoE beats 27-billion dense models at sub-65ms speed.'},
-  {id:'s9', dur:10, tier:-9, title:'Adopt Gevva0',
-   cap:'It is open source, local, and has no per-token cost. Put a cascade in front of your LLM.'},
-];
-let acc = 0; SCENES.forEach(s => { s.start = acc; acc += s.dur; });
-const TOTAL = acc;
+      document.getElementById('sim-prompt').textContent = data.prompt;
+      document.getElementById('sim-verdict').textContent = data.verdict;
+      document.getElementById('sim-conf-label').textContent = data.confLabel;
+      document.getElementById('sim-conf-bar').style.width = data.confWidth;
+      document.getElementById('sim-detail').textContent = data.detail;
 
-/* ---------- per-scene build + tick ---------- */
-const TICK = {};
+      const sigEl = document.getElementById('sim-signals');
+      sigEl.replaceChildren(...data.signals.map((text) => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span;
+      }));
 
-// S0 – nothing beyond reveals
-TICK.s0 = t => {};
+      const metEl = document.getElementById('sim-metrics');
+      metEl.replaceChildren(...data.metrics.map((text) => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span;
+      }));
 
-// S1 – latency race (log scale 10 ms .. 10,000 ms)
-const logW = ms => clamp((Math.log10(ms) - 1) / 3) * 100;
-TICK.s1 = t => {
-  const lanes = [['l1',4850],['l2',160],['l3',44.02]];
-  // virtual clock: grows exponentially so the log bar fills linearly
-  const p = prog(t,1.6,4.8);
-  const vms = Math.pow(10, 1 + 3*p) - (p===0?10:0);
-  lanes.forEach(([id,ms]) => {
-    const cur = Math.min(ms, p===0?0:vms);
-    $(id).style.width = (cur<=0?0:logW(cur)) + '%';
-    $(id+'v').textContent = (cur<=0? '0' : fmt(cur, cur<100?1:0)) + ' ms';
-  });
-};
+      simButtons.forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.scenario === key ? 'true' : 'false');
+      });
+    }
 
-// S2 – cascade particle flow on canvas
-const cc = $('cascadeCanvas'), cx = cc.getContext('2d');
-const TX = [150, 410, 670, 930], TC = ['#a855f7','#10b981','#00f2fe','#f59e0b'];
-const TN = ['TIER −1','TIER 0','TIER 1','TIER 2'], TS = ['Rules · <50 µs','Markov · ~16 ms','K=64 logits · ~37 ms','Hot-KV CoT · 256 tok'];
-// Exact JevBench split (N=240): 12 exit at T0, 187 at T1, 41 at T2; 57 matched a Tier -1 rule.
-const PARTS = (() => { const r = rng(42), ex = [];
-  for (let i=0;i<240;i++) ex.push(i<12?1:(i<199?2:3));
-  const routed = ex.map((_,i)=> i<57);
-  const shuffle = a => { for(let i=a.length-1;i>0;i--){ const j=Math.floor(r()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
-  shuffle(ex); shuffle(routed);
-  return ex.map((e,i)=>({spawn:0.9+i*0.032, ex:e, routed:routed[i], y:r()*28-14})); })();
-const LANE_Y = 158;
-TICK.s2 = t => {
-  cx.clearRect(0,0,1150,360);
-  // lanes
-  cx.strokeStyle='rgba(255,255,255,.08)'; cx.lineWidth=2; cx.beginPath(); cx.moveTo(20,LANE_Y); cx.lineTo(1130,LANE_Y); cx.stroke();
-  TX.forEach((x,i)=>{
-    cx.fillStyle='rgba(16,20,32,.95)'; cx.strokeStyle=TC[i]; cx.lineWidth=1.5;
-    roundRect(cx,x-95,80,190,100,14); cx.fill(); cx.stroke();
-    cx.fillStyle=TC[i]; cx.font='700 13px JetBrains Mono'; cx.textAlign='center'; cx.fillText(TN[i],x,106);
-    cx.fillStyle='#cbd5e1'; cx.font='500 12px Inter'; cx.fillText(TS[i],x,126);
-    if(i>0){ cx.strokeStyle='rgba(255,255,255,.12)'; cx.setLineDash([4,5]); cx.beginPath(); cx.moveTo(x,180); cx.lineTo(x,300); cx.stroke(); cx.setLineDash([]);
-      cx.fillStyle=TC[i]; cx.font='600 11px JetBrains Mono'; cx.fillText(i===3?'cot_verified':'EXIT',x,322); }
-  });
-  cx.fillStyle='#64748b'; cx.font='600 11px JetBrains Mono'; cx.textAlign='left'; cx.fillText('REQUESTS →',20,60);
-  const counts=[0,0,0,0]; const speed=520;
-  PARTS.forEach(p=>{
-    const age=t-p.spawn; if(age<0) return;
-    const targetX=TX[p.ex]; const travel=(targetX-20)/speed; const hold=p.ex===3?0.7:0.1;
-    let x,y=LANE_Y+p.y*0.5,alpha=1,col='#e2e8f0',r=3.2;
-    if(age<travel){ x=20+age*speed; const pass = TX.filter((tx,i)=>tx<=x); col = TC[Math.max(0,pass.length-1)]; if(x<TX[0]) col='#e2e8f0'; }
-    else if(age<travel+hold){ x=targetX+Math.sin(age*30)*(p.ex===3?3:0); col=TC[p.ex]; }
-    else { const d=age-travel-hold; x=targetX+p.y*0.6; y=LANE_Y+ease(clamp(d/0.5))*142; col=TC[p.ex]; alpha=1-clamp((d-0.5)/0.8); }
-    if(age>=(TX[0]-20)/speed && p.routed) counts[0]++;
-    if(age>=travel+hold) counts[p.ex]++;
-    if(alpha<=0) return;
-    cx.globalAlpha=alpha; cx.fillStyle=col; cx.shadowColor=col; cx.shadowBlur=10;
-    cx.beginPath(); cx.arc(x,y,r,0,7); cx.fill(); cx.shadowBlur=0; cx.globalAlpha=1;
-  });
-  $('cs0').textContent=counts[0]; $('cs1').textContent=counts[1]; $('cs2').textContent=counts[2]; $('cs3').textContent=counts[3];
-};
-function roundRect(c,x,y,w,h,r){ c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+    simButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        renderScenario(btn.dataset.scenario);
+        statusRegion.textContent = `Showing ${btn.textContent} trace.`;
+      });
+    });
 
-// S3 – rule evaluation
-const RQ = 'A production deploy occurred at 09:52 UTC and the LAT-CHK alert fired at 14:07 UTC. Using the historical base rate of post-deploy regressions, Give probabilities for each root cause.';
-TICK.s3 = t => {
-  const n = Math.floor(clamp((t-1.0)/2.2)*RQ.length);
-  let s = RQ.slice(0,n);
-  if (t>4.0) s = s.replace('base rate','<mark>base rate</mark>').replace('Give probabilities','<mark>Give probabilities</mark>');
-  $('rq').innerHTML = s + (n<RQ.length?'<span class="cursor" style="background:var(--tm1)"></span>':'');
-  const scan = t>3.4 ? Math.min(3, Math.floor((t-3.4)/0.18)) : -1;
-  ['rr0','rr1','rr2','rr3'].forEach((id,i)=> $(id).classList.toggle('hit', t>4.0 ? i===1 : i===scan));
-  $('rregex').style.opacity = t>4.0?1:.35;
-  ['ra0','ra1','ra2','ra3'].forEach((id,i)=> $(id).classList.toggle('hit', t>4.6 && i===1));
-  $('rtime').textContent = (t<3.4?0:Math.min(0.031,(t-3.4)*0.05)).toFixed(3) + ' ms';
-};
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = document.getElementById(btn.dataset.copyTarget);
+        if (!target) return;
+        try {
+          await navigator.clipboard.writeText(target.textContent);
+          const original = btn.textContent;
+          btn.textContent = 'Copied';
+          statusRegion.textContent = 'Snippet copied to clipboard.';
+          setTimeout(() => {
+            btn.textContent = original;
+          }, 1600);
+        } catch {
+          statusRegion.textContent = 'Clipboard copy unavailable; select text manually.';
+        }
+      });
+    });
 
-// S4 – Markov walk (SVG)
-const svgNS='http://www.w3.org/2000/svg', MK=$('markov');
-const MN = { q:[50,135], L1:[170,60], L2:[170,210], L3:[290,105], L4:[290,200], L5:[390,55] };
-const SINKS = [['A · Billing',500,60,.86],['B · Technical',500,135,.09],['C · Sales',500,210,.05]];
-const EDGES = [['q','L1'],['q','L2'],['L1','L3'],['L2','L3'],['L2','L4'],['L3','L5'],['L1','L5'],['L3','sB'],['L4','sC'],['L5','sA'],['L3','sA'],['L4','sB']];
-const pos = k => k[0]==='s' ? (k==='sA'?[470,60]:k==='sB'?[470,135]:[470,210]) : MN[k];
-const PATHS = [['q','L1','L5','sA'],['q','L2','L3','sA'],['q','L1','L3','sA'],['q','L2','L4','sB'],['q','L1','L5','sA'],['q','L2','L3','sB'],['q','L1','L3','sA'],['q','L2','L4','sC']];
-(function buildMarkov(){
-  EDGES.forEach(([a,b])=>{ const [x1,y1]=pos(a),[x2,y2]=pos(b); const l=document.createElementNS(svgNS,'line');
-    Object.entries({x1,y1,x2,y2,stroke:'rgba(16,185,129,.28)','stroke-width':1.4,'stroke-dasharray':'3 4'}).forEach(([k,v])=>l.setAttribute(k,v)); MK.appendChild(l); });
-  Object.entries(MN).forEach(([k,[x,y]])=>{ const c=document.createElementNS(svgNS,'circle');
-    Object.entries({cx:x,cy:y,r:k==='q'?16:11,fill:'#0b111a',stroke:k==='q'?'#00f2fe':'#10b981','stroke-width':1.6}).forEach(([a,v])=>c.setAttribute(a,v)); MK.appendChild(c);
-    const tx=document.createElementNS(svgNS,'text'); Object.entries({x,y:y+4,'text-anchor':'middle','font-size':k==='q'?10:9,fill:k==='q'?'#00f2fe':'#6ee7b7','font-family':'JetBrains Mono'}).forEach(([a,v])=>tx.setAttribute(a,v));
-    tx.textContent = k==='q'?'q':k; MK.appendChild(tx); });
-  SINKS.forEach(([lab,x,y],i)=>{ const g=document.createElementNS(svgNS,'g');
-    g.innerHTML=`<rect x="${x-32}" y="${y-15}" width="96" height="30" rx="7" fill="#0b111a" stroke="#10b981" stroke-width="1.2" id="sk${i}"/>
-      <rect x="${x-32}" y="${y+11}" width="0" height="4" rx="2" fill="#10b981" id="skb${i}"/>
-      <text x="${x+16}" y="${y+3}" text-anchor="middle" font-size="10" fill="#d1fae5" font-family="JetBrains Mono">${lab}</text>`; MK.appendChild(g); });
-  for(let i=0;i<PATHS.length;i++){ const c=document.createElementNS(svgNS,'circle'); c.setAttribute('r',3.5); c.setAttribute('fill','#00f2fe'); c.setAttribute('id','w'+i); c.style.filter='drop-shadow(0 0 5px #00f2fe)'; MK.appendChild(c); }
-})();
-TICK.s4 = t => {
-  PATHS.forEach((p,i)=>{
-    const c=$('w'+i); const local = t-2.2-i*0.35; if(local<0){c.setAttribute('opacity',0);return;}
-    const f = (local % 2.4)/2.4; const seg = f*(p.length-1); const si=Math.min(p.length-2,Math.floor(seg)); const sf=seg-si;
-    const [x1,y1]=pos(p[si]),[x2,y2]=pos(p[si+1]);
-    c.setAttribute('cx',lerp(x1,x2,sf)); c.setAttribute('cy',lerp(y1,y2,sf)); c.setAttribute('opacity', t>6.4?0.25:0.95);
-  });
-  SINKS.forEach(([,,,pv],i)=>{ const w=96*pv*ease(prog(t,2.6,6.0)); $('skb'+i).setAttribute('width',w);
-    $('sk'+i).setAttribute('stroke', t>6.4&&i===0?'#34d399':'#10b981'); $('sk'+i).setAttribute('stroke-width', t>6.4&&i===0?2.6:1.2); });
-  $('g0').classList.toggle('ok', t>2.0);
-  $('g1').classList.toggle('ok', t>3.4); $('g1v').textContent = t>3.4 ? '0.14 ✓' : '—';
-  $('g2').classList.toggle('ok', t>6.0); $('g2v').textContent = t>6.0 ? 'H 0.31 · Δ 0.77 ✓' : '—';
-  $('m0time').textContent = t<2.2 ? 'embedding…' : t<6.4 ? 'solving B=(I−Q)⁻¹R' : 'EXIT_0 → A';
-};
-
-// S5 – vocab collapse
-const vc=$('vocab'), vx=vc.getContext('2d'); const K64=$('k64');
-(function buildK64(){ const L=[]; for(let i=0;i<26;i++) L.push('␣'+String.fromCharCode(65+i)); for(let i=0;i<26;i++) L.push(String.fromCharCode(65+i));
-  for(let i=0;i<64;i++){ const d=document.createElement('div'); if(i<52) d.textContent=L[i]; else { d.textContent='·'; d.className='pad'; } K64.appendChild(d); } })();
-TICK.s5 = t => {
-  vx.clearRect(0,0,520,130); const cols=128, rows=32, cw=520/cols, ch=130/rows; const fade=prog(t,3.0,5.0);
-  for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){ const keep = (r===12 && c===40);
-    const a = keep ? 1 : (0.55*(1-fade) + 0.04); vx.fillStyle = keep ? `rgba(0,242,254,${0.4+0.6*fade})` : `rgba(148,163,184,${a*((r*7+c*13)%5===0?1:0.55)})`;
-    vx.fillRect(c*cw+0.5,r*ch+0.5,cw-1,ch-1); }
-  if(fade>0.5){ vx.strokeStyle='#00f2fe'; vx.lineWidth=2; vx.strokeRect(40*cw-3,12*ch-3,cw+6,ch+6); }
-  const rowsNow = Math.round(lerp(262144,64,ease(fade)));
-  $('vrows').textContent = fmt(rowsNow)+' rows';
-  [...K64.children].forEach((d,i)=> d.classList.toggle('show', t>4.6+i*0.012));
-  const lp = ease(prog(t,7.0,9.0)); $('ms315').textContent = lerp(37.0,33,lp).toFixed(1);
-  $('old37').style.setProperty('--s', t>9.0?1:0);
-  const P=[0.91,0.07,0.02]; P.forEach((p,i)=>{ const v=p*ease(prog(t,7.4,9.0)); $('pb'+i).style.width=(v*100)+'%'; $('pv'+i).textContent=Math.round(v*100)+'%'; });
-};
-
-// S6 – hot KV + scratchpad
-const kvA=$('kvA'), kvB=$('kvB'); for(let i=0;i<30;i++){ kvA.appendChild(document.createElement('i')); kvB.appendChild(document.createElement('i')); }
-const SCR = '1. S1 -> S2: End 21:00 (Wed) to Start 07:30 (Thu).\n   Elapsed: 10h 30m. (Violation 1)\n2. S2 -> S3: End 15:30 (Thu) to Start 06:00 (Fri).\n   Elapsed: 14h 30m. (OK) ...\nTherefore, the best option letter is: B';
-TICK.s6 = t => {
-  const pre = Math.floor(clamp((t-1.0)/1.0)*16);           // Tier 1 prefill blocks
-  const cot = Math.floor(clamp((t-3.6)/6.0)*12);           // CoT blocks appended in place
-  [...kvA.children].forEach((b,i)=> b.className = i<pre?'p': (i<16+cot?'c':''));
-  const reB = Math.floor(clamp((t-3.6)/2.6)*16), cotB = Math.floor(clamp((t-6.2)/6.0)*12);
-  [...kvB.children].forEach((b,i)=> b.className = i<pre?'p': (i<16+reB?'x': (i<32&&i<16+16+cotB?'c':'')));
-  const n = Math.floor(clamp((t-3.6)/6.2)*SCR.length);
-  $('scr').innerHTML = SCR.slice(0,n).replace(/\n/g,'<br>') + (n<SCR.length && t>3.6 ? '<span class="cursor"></span>' : '');
-};
-
-// S7 – demos (canvas mini-animations)
-const pc=$('pac').getContext('2d');
-TICK.s7 = t => {
-  // Pac-Man: loop corridor
-  pc.clearRect(0,0,360,150); pc.strokeStyle='#1d4ed8'; pc.lineWidth=3; roundRect(pc,20,18,320,114,12); pc.stroke(); roundRect(pc,62,52,236,46,8); pc.stroke();
-  const per=2*(280+80), u=((t*140)%per); const pt = u<280?[40+u,35]: u<360?[320,35+(u-280)]: u<640?[320-(u-360),115]:[40,115-(u-640)];
-  for(let i=0;i<24;i++){ const d=(i/24)*per; const ahead=((d-u)%per+per)%per; if(ahead<per*0.75){ const p2 = d<280?[40+d,35]: d<360?[320,35+(d-280)]: d<640?[320-(d-360),115]:[40,115-(d-640)]; pc.fillStyle='#fde68a'; pc.fillRect(p2[0]-1.5,p2[1]-1.5,3,3);} }
-  const ang = u<280?0: u<360?Math.PI/2: u<640?Math.PI:-Math.PI/2; const m = Math.abs(Math.sin(t*12))*0.6+0.05;
-  pc.fillStyle='#facc15'; pc.beginPath(); pc.moveTo(pt[0],pt[1]); pc.arc(pt[0],pt[1],9,ang+m,ang+2*Math.PI-m); pc.fill();
-  const gu=(u+per*0.55)%per, gp = gu<280?[40+gu,35]: gu<360?[320,35+(gu-280)]: gu<640?[320-(gu-360),115]:[40,115-(gu-640)];
-  pc.fillStyle='#f43f5e'; pc.beginPath(); pc.arc(gp[0],gp[1]-2,8,Math.PI,0); pc.lineTo(gp[0]+8,gp[1]+7); pc.lineTo(gp[0]-8,gp[1]+7); pc.fill();
-  if((u%180)<60){ pc.fillStyle='rgba(0,242,254,.9)'; pc.font='700 10px JetBrains Mono'; pc.textAlign='center'; pc.fillText('T1 · 33 ms · latched',180,80); }
-  
-};
-
-// S8 – benchmark bars
-const JB = [['Gevva0 · Tier 1 fast-path',87.34,'t1'],['Gevva0 · 4-tier cascade',86.60,'t1'],['Imajev-4B (official #1)',67.37],['Plumb-4B',65.84],['decider-4b v2',64.13],['Jev 1.13.0 (27B)',63.29],['Claude Opus 4.6 Thinking',42.10,'bad']];
-const DB = [['Torchcast Decision 27B',65.10,'~420 ms'],['Gevva0 · cascade (4B active)',57.13,'60 ms','t1'],['Kev 27B',56.69,'~430 ms'],['JPT-9B',46.96,'~180 ms']];
-function buildBars(el,data,max,extra){ data.forEach((d,i)=>{ const row=document.createElement('div'); row.className='bar';
-  const col = d[d.length-1]==='t1'?'linear-gradient(90deg,var(--t0),var(--t1))': d[d.length-1]==='bad'?'rgba(244,63,94,.6)':'rgba(148,163,184,.45)';
-  row.innerHTML=`<span style="${d[d.length-1]==='t1'?'color:#fff;font-weight:700':'color:#cbd5e1'}">${d[0]}${extra?` <span class="mono" style="color:var(--mute);font-size:11px">${d[2]}</span>`:''}</span><div class="track"><div class="fill" style="background:${col}"></div></div><span class="val">0</span>`;
-  row.dataset.v=d[1]; el.appendChild(row); }); el.dataset.max=max; }
-buildBars($('jbars'),JB,100,false); buildBars($('dbars'),DB,70,true);
-function tickBars(el,t,t0){ const max=+el.dataset.max; [...el.children].forEach((r,i)=>{ const p=ease(prog(t,t0+i*0.14,t0+i*0.14+0.7)); const v=+r.dataset.v*p;
-  r.querySelector('.fill').style.width=(v/max*100)+'%'; r.querySelector('.val').textContent=v.toFixed(2); }); }
-TICK.s8 = t => { tickBars($('jbars'),t,1.0); tickBars($('dbars'),t,5.5);
-  const p=ease(prog(t,3.8,5.2)); $('iv0').textContent=(84.62*p).toFixed(2); $('iv1').textContent=(83.90*p).toFixed(2); };
-TICK.s9 = t => {};
-
-/* ---------- ambient particles ---------- */
-const am=$('ambient').getContext('2d'); const AP=(()=>{const r=rng(7),a=[];for(let i=0;i<60;i++)a.push([r()*1280,r()*720,r()*0.6+0.2,r()]);return a;})();
-function drawAmbient(T){ am.clearRect(0,0,1280,720); AP.forEach(([x,y,s,c])=>{ const yy=(y - T*12*s + 720*10)%720; am.fillStyle=c<.33?'rgba(0,242,254,.35)':c<.66?'rgba(16,185,129,.3)':'rgba(168,85,247,.3)'; am.beginPath(); am.arc(x+Math.sin(T*.3+c*9)*12,yy,s*1.8,0,7); am.fill(); }); }
-
-/* ---------- timeline engine ---------- */
-let T=0, playing=false, speed=1, last=performance.now(), curIdx=-1, voice=false, caps=true;
-const sceneEls = SCENES.map(s=>$(s.id));
-const revealEls = sceneEls.map(el=>[...el.querySelectorAll('[data-at]')]);
-function idxAt(T){ for(let i=SCENES.length-1;i>=0;i--) if(T>=SCENES[i].start) return i; return 0; }
-function render(){
-  const i=idxAt(T), s=SCENES[i], t=T-s.start;
-  if(i!==curIdx){ sceneEls.forEach((el,k)=>el.classList.toggle('active',k===i)); curIdx=i;
-    $('chap').textContent=s.title; $('chapN').textContent=i+1; $('caption').textContent=s.cap; speak(s.cap);
-    document.querySelectorAll('#tierdots span').forEach((d,k)=>{ const on = (k-1)===s.tier; d.classList.toggle('on',on); d.style.background = on?`var(${d.dataset.c})`:''; d.style.borderColor = on?`var(${d.dataset.c})`:''; }); }
-  revealEls[i].forEach(el=>el.classList.toggle('show', t>=+el.dataset.at));
-  TICK[s.id](t); drawAmbient(T);
-  $('prog').style.width=(T/TOTAL*100)+'%';
-  const mm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(Math.floor(x%60)).padStart(2,'0');
-  $('tc').textContent=mm(T)+' / '+mm(TOTAL);
-}
-function loop(now){ const dt=(now-last)/1000; last=now;
-  if(playing){ T+=dt*speed; if(T>=TOTAL){ T=TOTAL-0.001; setPlaying(false); } }
-  render(); requestAnimationFrame(loop); }
-function setPlaying(p){ playing=p; $('bPlay').textContent = p?'❚❚ Pause':'▶ Play'; if(!p && window.speechSynthesis) speechSynthesis.pause(); else if(p && window.speechSynthesis) speechSynthesis.resume(); }
-function seek(x){ T=clamp(x,0,TOTAL-0.001); curIdx=-1; }
-function jump(d){ const i=clamp(idxAt(T)+d,0,SCENES.length-1); seek(SCENES[i].start); }
-function speak(text){ if(!voice||!window.speechSynthesis) return; speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.05*Math.min(speed,1.6); speechSynthesis.speak(u); }
-
-/* ---------- controls ---------- */
-SCENES.forEach(s=>{ const k=document.createElement('div'); k.className='tick'; k.style.left=(s.start/TOTAL*100)+'%'; $('bar').appendChild(k); });
-$('bar').addEventListener('click',e=>{ const r=e.currentTarget.getBoundingClientRect(); seek((e.clientX-r.left)/r.width*TOTAL); });
-$('bPlay').onclick=()=>{ if(T>=TOTAL-0.01) seek(0); setPlaying(!playing); };
-$('bPrev').onclick=()=>jump(-1); $('bNext').onclick=()=>jump(1);
-$('bCap').onclick=e=>{ caps=!caps; e.currentTarget.classList.toggle('on',caps); $('caption').classList.toggle('hide',!caps); };
-$('bVoice').onclick=e=>{ voice=!voice; e.currentTarget.classList.toggle('on',voice); e.currentTarget.textContent=voice?'🔊 Narrate':'🔈 Narrate'; if(voice) speak(SCENES[idxAt(T)].cap); else if(window.speechSynthesis) speechSynthesis.cancel(); };
-document.querySelectorAll('.sp').forEach(b=>b.onclick=()=>{ speed=+b.dataset.sp; document.querySelectorAll('.sp').forEach(x=>x.classList.toggle('on',x===b)); });
-$('bFs').onclick=()=>{ document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(); };
-$('startOverlay').onclick=()=>{ $('startOverlay').remove(); seek(0); setPlaying(true); };
-document.addEventListener('keydown',e=>{
-  if(e.code==='Space'){ e.preventDefault(); $('startOverlay')?.remove(); setPlaying(!playing); }
-  else if(e.code==='ArrowRight') jump(1); else if(e.code==='ArrowLeft') jump(-1);
-  else if(e.key==='f'||e.key==='F') $('bFs').click(); else if(e.key==='n'||e.key==='N') $('bVoice').click();
-  else if(e.key==='c'||e.key==='C') $('bCap').click();
-});
-
-/* ---------- fit 1280x720 stage to window ---------- */
-function fit(){ const w=window.innerWidth, h=window.innerHeight-64; const s=Math.min(w/1280,h/720)*0.97; $('stage').style.transform=`scale(${s})`; }
-window.addEventListener('resize',fit); fit();
-requestAnimationFrame(loop);
-</script>
+    renderScenario('t1');
+  </script>
 </body>
 </html>

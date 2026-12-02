@@ -1,9 +1,8 @@
 """Comprehensive Benchmark & Telemetry Runner for Decision Index 0.3 & JevBench v1.6.1/v1.4.2.2.
 
-Evaluates Gevva0's 4-Tier Cascading Decision Pipeline:
-  Tier -1 (Sub-50µs Heuristic Rule Gateway)
-  -> Tier 0 (EmbeddingGemma-2 ONNX + Absorbing Markov Chain + Dual-Guard Manifold Health)
-  -> Tier 1 (Gemma 4 26B-A4B Single-Pass Zero-Decoding with K=64 Dynamic Sparse Logit Head)
+Evaluates Gevva0's 3-Tier Cascading Decision Pipeline:
+  Tier 0 (Sub-50µs Heuristic Rule Gateway)
+  -> Tier 1 (LUMEN 1,000-PoU Invariant Engine + Gemma 4 26B-A4B with K=64 Dynamic Sparse Logit Head)
   -> Tier 2 (Bounded Chain-of-Thought Verification with Hot KV-Cache Continuation)
 
 Outputs complete leaderboard scores and per-tier telemetry to:
@@ -24,6 +23,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
+for _lumen_cand in (ROOT.parent / "LUMEN" / "src", ROOT.parent.parent / "LUMEN" / "src"):
+    if (_lumen_cand / "lumen" / "__init__.py").is_file() and str(_lumen_cand) not in sys.path:
+        sys.path.insert(0, str(_lumen_cand))
+        break
 if str(ROOT / "benchmarks" / "jevbench") not in sys.path:
     sys.path.insert(0, str(ROOT / "benchmarks" / "jevbench"))
 if str(ROOT / "benchmarks" / "decision-index") not in sys.path:
@@ -32,7 +35,7 @@ if str(ROOT / "benchmarks" / "decision-index") not in sys.path:
 from gevva0.calibration import extract_item_label_map, parse_calibration_item
 from gevva0.engine import GemmaDecisionEngine
 from gevva0.rules import get_rule_gateway
-from gevva0.tier0 import get_tier0_engine
+from gevva0.tier1_lumen import load_tier1_lumen_engine
 
 MODEL_PATH = str(
     ROOT / "models" / "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL" / "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"
@@ -40,7 +43,6 @@ MODEL_PATH = str(
 MMPROJ_PATH = str(
     ROOT / "models" / "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL" / "mmproj-BF16.gguf"
 )
-EMB_PATH = str(ROOT / "models" / "embeddings" / "embeddinggemma-2-onnx")
 
 
 def compute_ece(confidences: list[float], correctness: list[int], n_bins: int = 10) -> float:
@@ -118,7 +120,7 @@ def evaluate_jevbench(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -
             if cand_p.exists():
                 resolved_img = str(cand_p)
 
-        # 1. Baseline: Tier 1 Fast-Path Only
+        # 1. Baseline: Tier 1 Fast-Path Only (LUMEN + Gemma 4 Invariant Fusion)
         t0 = time.perf_counter()
         res_fast = engine.decide(
             context=context,
@@ -131,7 +133,7 @@ def evaluate_jevbench(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -
         fast_lat = (time.perf_counter() - t0) * 1000.0
         fast_ok = int(res_fast["decision"] == gold_letter)
 
-        # 2. Full 4-Tier Cascade (T-1 -> T0 -> T1 -> T2)
+        # 2. Full 3-Tier Cascade (T0 Routes -> T1 LUMEN + Gemma 4 -> T2 CoT)
         rule_m = gw.evaluate_route(context, options)
         t1 = time.perf_counter()
         res_cas = engine.decide(
@@ -142,10 +144,8 @@ def evaluate_jevbench(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -
             enable_rules=True,
             cot_threshold=0.45,
             max_cot_tokens=256,
-            tier0_entropy_threshold=0.45,
-            tier0_margin_threshold=0.25,
         )
-        cas_lat = res_cas["latency_ms"] if res_cas["tier"] == -1 else (time.perf_counter() - t1) * 1000.0
+        cas_lat = res_cas["latency_ms"] if res_cas["tier"] == 0 else (time.perf_counter() - t1) * 1000.0
         cas_ok = int(res_cas["decision"] == gold_letter)
 
         # Probability TVD on hard probability items
@@ -175,7 +175,7 @@ def evaluate_jevbench(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -
                 "confidence": float(res_fast["confidence"]),
                 "latency_ms": round(fast_lat, 2),
                 "tier": int(res_fast.get("tier", 1)),
-                "mode": res_fast.get("mode", "fast_path"),
+                "mode": res_fast.get("mode", "tier1_lumen_fused"),
                 "tvd": tvd_fast,
             }
         )
@@ -191,7 +191,7 @@ def evaluate_jevbench(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -
                 "confidence": float(res_cas["confidence"]),
                 "latency_ms": round(cas_lat, 2),
                 "tier": int(res_cas.get("tier", 1)),
-                "mode": res_cas.get("mode", "fast_path"),
+                "mode": res_cas.get("mode", "tier1_lumen_fused"),
                 "rule_name": rule_m.rule_name if rule_m else None,
                 "rule_action": rule_m.action if rule_m else "EVALUATE_ALL",
                 "tier0_reason": res_cas.get("tier0_escalation_reason"),
@@ -204,7 +204,7 @@ def evaluate_jevbench(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -
             f_acc = sum(r["correct"] for r in fast_records) / len(fast_records) * 100
             c_acc = sum(r["correct"] for r in cascade_records) / len(cascade_records) * 100
             print(
-                f"  [{idx+1:3d}/{len(rows)}] Fast-Path Acc: {f_acc:.2f}% | 4-Tier Cascade Acc: {c_acc:.2f}%"
+                f"  [{idx+1:3d}/{len(rows)}] Tier 1 LUMEN Acc: {f_acc:.2f}% | 3-Tier Cascade Acc: {c_acc:.2f}%"
             )
 
     return {
@@ -242,7 +242,7 @@ def summarize_jevbench_run(records: list[dict[str, Any]]) -> dict[str, Any]:
         if r.get("rule_name"):
             rule_hits[f"{r['rule_action']} | {r['rule_name']}"] += 1
         if r["tier"] == 0:
-            t0_reasons["EXIT_0"] += 1
+            t0_reasons["ROUTE_DIRECT_EXIT"] += 1
         elif r.get("tier0_reason"):
             t0_reasons[str(r["tier0_reason"])] += 1
 
@@ -299,7 +299,7 @@ def summarize_jevbench_run(records: list[dict[str, Any]]) -> dict[str, Any]:
     cost_score_local = round(cost_score_fn(0.004), 2)
     cost_score_zero_api = 100.0
 
-    # Official JevBench v1.4.2.2 25:25:25:25 Geometric Mean Score (with adjusted GPU server latency & $0.004/1k local cost)
+    # Official JevBench v1.4.2.2 25:25:25:25 Geometric Mean Score
     jb_official_gpu_score = round(
         jevbench_score(
             {
@@ -325,7 +325,7 @@ def summarize_jevbench_run(records: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
     tier_telemetry = {}
-    for t_id in [-1, 0, 1, 2]:
+    for t_id in [0, 1, 2]:
         t_items = by_exec_tier.get(t_id, [])
         tier_telemetry[f"tier_{t_id}"] = {
             "count": len(t_items),
@@ -358,21 +358,23 @@ def summarize_jevbench_run(records: list[dict[str, Any]]) -> dict[str, Any]:
         "ece": ece,
         "mean_tvd": mean_tvd,
         "calibration_score": cal_score,
-        "speed_score_raw": spd_score_raw,
-        "speed_score_gpu_adjusted": spd_score_adj,
-        "cost_score_local_gpu": cost_score_local,
-        "cost_score_zero_api": cost_score_zero_api,
-        "jevbench_score_official_gpu": jb_official_gpu_score,
-        "jevbench_score_raw": jb_raw_score,
         "latency": lat_summary,
+        "speed_score_raw": spd_score_raw,
+        "speed_score_gpu_adj": spd_score_adj,
+        "cost_score_zero_api": cost_score_zero_api,
+        "cost_score_gpu_local": cost_score_local,
+        "jevbench_score_raw": jb_raw_score,
+        "jevbench_score_gpu_adj": jb_official_gpu_score,
         "tier_telemetry": tier_telemetry,
-        "family_breakdown": family_breakdown,
         "rule_hits": dict(rule_hits),
         "tier0_reasons": dict(t0_reasons),
+        "family_breakdown": family_breakdown,
     }
 
 
-def evaluate_decision_index_v03(engine: GemmaDecisionEngine, rows: list[dict[str, Any]]) -> dict[str, Any]:
+def evaluate_decision_index_v03(
+    engine: GemmaDecisionEngine, rows: list[dict[str, Any]]
+) -> dict[str, Any]:
     print(f"\n{'='*76}")
     print(f"EVALUATING DECISION INDEX 0.3 BATTERY (N={len(rows)})")
     print(f"{'='*76}")
@@ -395,7 +397,7 @@ def evaluate_decision_index_v03(engine: GemmaDecisionEngine, rows: list[dict[str
         gold_mult = float(row.get("gold_multiplier", 1.0))
         metric_kind = row.get("metric_kind", "accuracy")
 
-        # 1. Baseline: Tier 1 Fast-Path Only
+        # 1. Baseline: Tier 1 Fast-Path Only (LUMEN + Gemma 4 Invariant Fusion)
         t0 = time.perf_counter()
         res_fast = engine.decide(
             context=context,
@@ -407,7 +409,7 @@ def evaluate_decision_index_v03(engine: GemmaDecisionEngine, rows: list[dict[str
         fast_lat = (time.perf_counter() - t0) * 1000.0
         fast_ok = int(res_fast["decision"] == gold_letter)
 
-        # 2. Full 4-Tier Cascade
+        # 2. Full 3-Tier Cascade
         rule_m = gw.evaluate_route(context, options)
         t1 = time.perf_counter()
         res_cas = engine.decide(
@@ -417,10 +419,8 @@ def evaluate_decision_index_v03(engine: GemmaDecisionEngine, rows: list[dict[str
             enable_rules=True,
             cot_threshold=0.45,
             max_cot_tokens=256,
-            tier0_entropy_threshold=0.45,
-            tier0_margin_threshold=0.25,
         )
-        cas_lat = res_cas["latency_ms"] if res_cas["tier"] == -1 else (time.perf_counter() - t1) * 1000.0
+        cas_lat = res_cas["latency_ms"] if res_cas["tier"] == 0 else (time.perf_counter() - t1) * 1000.0
         cas_ok = int(res_cas["decision"] == gold_letter)
 
         fast_records.append(
@@ -466,7 +466,7 @@ def evaluate_decision_index_v03(engine: GemmaDecisionEngine, rows: list[dict[str
             f_acc = sum(r["correct"] for r in fast_records) / len(fast_records) * 100
             c_acc = sum(r["correct"] for r in cascade_records) / len(cascade_records) * 100
             print(
-                f"  [{idx+1:3d}/{len(rows)}] Fast-Path Acc: {f_acc:.2f}% | 4-Tier Cascade Acc: {c_acc:.2f}%"
+                f"  [{idx+1:3d}/{len(rows)}] Tier 1 LUMEN Acc: {f_acc:.2f}% | 3-Tier Cascade Acc: {c_acc:.2f}%"
             )
 
     return {
@@ -510,7 +510,7 @@ def summarize_decision_index_run(records: list[dict[str, Any]]) -> dict[str, Any
         if r.get("rule_name"):
             rule_hits[f"{r['rule_action']} | {r['rule_name']}"] += 1
         if r["tier"] == 0:
-            t0_reasons["EXIT_0"] += 1
+            t0_reasons["ROUTE_DIRECT_EXIT"] += 1
         elif r.get("tier0_reason"):
             t0_reasons[str(r["tier0_reason"])] += 1
 
@@ -570,7 +570,7 @@ def summarize_decision_index_run(records: list[dict[str, Any]]) -> dict[str, Any
     overall_acc = round(sum(x["correct"] for x in records) / len(records) * 100.0, 2) if records else 0.0
 
     tier_telemetry = {}
-    for t_id in [-1, 0, 1, 2]:
+    for t_id in [0, 1, 2]:
         t_items = by_exec_tier.get(t_id, [])
         tier_telemetry[f"tier_{t_id}"] = {
             "count": len(t_items),
@@ -594,48 +594,18 @@ def summarize_decision_index_run(records: list[dict[str, Any]]) -> dict[str, Any
     }
 
 
-GENERIC_DOMAIN_EXTENSION_CORPUS = [
-    # Generic Customer Support & Logistics
-    "Can you check the current delivery status of my recent online shipment?",
-    "I would like to cancel my pending purchase before it leaves the warehouse.",
-    "Please update the shipping destination on my account to my new apartment.",
-    "The product arrived with a cracked casing and broken glass screen.",
-    "My bank statement shows a duplicate charge for my monthly subscription.",
-    # Generic Consumer Voice & Smart Home Assistant
-    "Set a morning wake-up alarm for 6:00 AM on weekdays.",
-    "Play acoustic jazz playlist on the living room speaker.",
-    "What is the local weather forecast and chance of rain this weekend?",
-    "Send a quick text message to the team that I am running behind schedule.",
-    "Dim the hallway and kitchen smart lights to twenty percent.",
-    # Generic Software, Data & Operations Triage
-    "Calculate the greatest common divisor and prime factorization of these integers.",
-    "Write a standalone helper function in Python to sort a dictionary by value.",
-    "Clone the repository, diagnose the unit test regression, and submit a patch.",
-    "Review the master service agreement PDF and summarize the termination notice period.",
-    "Move the quarterly planning call to next Wednesday afternoon on the shared calendar.",
-    "Brainstorm five creative names for a neighborhood coffee shop.",
-    # Generic IT Helpdesk & Enterprise Administration
-    "Employee badge access needs to be provisioned for the third-floor server room.",
-    "VPN client disconnects intermittently when authenticating from a remote network.",
-    "Requesting a replacement power adapter for my company-issued laptop.",
-    "Export the quarterly expense reimbursement ledger in CSV format for accounting.",
-]
-
-
 def main() -> None:
-    from gevva0.tier0 import DEFAULT_CLASS_ANCHORS, DEFAULT_CORPUS
-
-    print("Initializing Tier 0 ONNX EmbeddingGemma-2 Engine...")
-    t0_eng = get_tier0_engine(model_path=EMB_PATH)
-    warm_corpus = list(DEFAULT_CORPUS) + GENERIC_DOMAIN_EXTENSION_CORPUS
-    t0_eng.build_scaffold(corpus_texts=warm_corpus, class_anchors=DEFAULT_CLASS_ANCHORS)
-    print(f"Tier 0 initialized on device={t0_eng.device}, M={t0_eng.M} (manifold_healthy={t0_eng.manifold_healthy})")
+    print("Initializing Tier 1 LUMEN Neuro-Symbolic Invariant Engine (1,000 PoUs + CA Lattice + AMC)...")
+    t1_eng = load_tier1_lumen_engine()
+    loaded_carts = t1_eng.get_loaded_cartridges()
+    print(f"Tier 1 LUMEN initialized on device={t1_eng.device}")
+    print(f"Loaded Cartridges ({len(loaded_carts)}): {[c['id'] for c in loaded_carts]}")
 
     print("Initializing Tier 1/2 Gemma 4 26B-A4B GemmaDecisionEngine (K=64 Sparse Logit Head + Vision)...")
     engine = GemmaDecisionEngine(
         model_path=MODEL_PATH,
         mmproj_path=MMPROJ_PATH,
-        n_ctx=8192,  
+        n_ctx=8192,
         sparse_logit_proj="auto",
     )
 
@@ -653,7 +623,7 @@ def main() -> None:
     output = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "total_wall_seconds": total_wall_s,
-        "model": "Gemma 4 26B-A4B-it Q4_K_XL (K=64 Dynamic Sparse Logit Head) + EmbeddingGemma-2 ONNX",
+        "model": "Gemma 4 26B-A4B-it Q4_K_XL (K=64 Dynamic Sparse Logit Head) + LUMEN (1,000 PoUs + CA Lattice + AMC)",
         "jevbench": jb_results,
         "decision_index_03": di_results,
     }

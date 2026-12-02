@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import functools
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
+import sys
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL" / "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"
 DEFAULT_CALIBRATION_PATH = PROJECT_ROOT / "calibration.json"
 
 MODEL_PATH_ENV = "GEVVA0_MODEL"
+FALLBACK_MODEL_PATH_ENV = "GEVVA0_FALLBACK_MODEL"
+ALLOW_NVFP4_PRE_BLACKWELL_ENV = "GEVVA0_ALLOW_NVFP4_FALLBACK_GPU"
 N_CTX_ENV = "GEVVA0_N_CTX"
 CALIBRATION_PATH_ENV = "GEVVA0_CALIBRATION"
 MMPROJ_PATH_ENV = "GEVVA0_MMPROJ"
@@ -65,10 +71,59 @@ def get_active_profile() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Model discovery and disk size helpers
+# Hardware capability, NVFP4 detection, and model discovery helpers
 # ---------------------------------------------------------------------------
 
-import re
+
+@functools.lru_cache(maxsize=1)
+def get_cuda_compute_capability() -> tuple[int, int] | None:
+    """Return the primary NVIDIA GPU compute capability as `(major, minor)`, or None."""
+    if "torch" in sys.modules:
+        try:
+            torch_mod = sys.modules["torch"]
+            if torch_mod.cuda.is_available():
+                major, minor = torch_mod.cuda.get_device_capability(0)
+                return (int(major), int(minor))
+        except Exception:
+            pass
+
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            first_line = proc.stdout.strip().splitlines()[0].strip()
+            parts = first_line.split(".")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                return (int(parts[0]), int(parts[1]))
+    except Exception:
+        pass
+
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            major, minor = torch.cuda.get_device_capability(0)
+            return (int(major), int(minor))
+    except Exception:
+        pass
+
+    return None
+
+
+def is_blackwell_gpu(cc: tuple[int, int] | None = None) -> bool:
+    """Return True if the compute capability is SM 12.0+ (Blackwell native FP4 Tensor Cores)."""
+    cap = cc if cc is not None else get_cuda_compute_capability()
+    return cap is not None and cap >= (12, 0)
+
+
+def is_nvfp4_model_path(path: str | Path | None) -> bool:
+    """Return True if the model path or filename indicates an NVFP4 quantized GGUF."""
+    return bool(path and re.search(r"(?i)nvfp4", str(path)))
 
 
 def format_size_disk(size_bytes: int) -> str:
@@ -84,12 +139,44 @@ def format_size_disk(size_bytes: int) -> str:
 
 
 def format_friendly_name(filename: str) -> str:
-    """Extract a clean, friendly name from a GGUF filename (e.g. Gemma 4 26B)."""
+    """Extract a clean, friendly name from a GGUF filename across supported model families."""
     name = Path(filename).stem
+    q_m = re.search(
+        r"(?i)(?:^|[-_])(NVFP4|MXFP4|Q4_K_XL|Q4_K_M|Q4_K_S|Q5_K_M|Q6_K|Q8_0|BF16|F16)(?:$|[-_])",
+        name,
+    )
+    quant_tag = q_m.group(1).upper() if q_m else ""
+
     m = re.match(r"(?i)gemma[-_ ]*4[-_ ]*([a-z0-9]+)", name)
     if m:
         param = m.group(1).upper()
-        return f"Gemma 4 {param}"
+        base = f"Gemma 4 {param}"
+        return f"{base} {quant_tag}" if quant_tag else base
+
+    m = re.match(r"(?i)(gemma)[-_ ]*([23]n?)[-_ ]*([0-9]+(?:\.[0-9]+)?[bm])", name)
+    if m:
+        base = f"Gemma {m.group(2)} {m.group(3).upper()}"
+        return f"{base} {quant_tag}" if quant_tag else base
+
+    m = re.match(r"(?i)(qwen)[-_ ]*([0-9]+(?:\.[0-9]+)?)[-_ ]*([0-9]+(?:\.[0-9]+)?[bm](?:[-_ ]*a[0-9]+[bm])?)", name)
+    if m:
+        size_part = re.sub(r"[-_ ]+", "-", m.group(3).upper())
+        base = f"Qwen {m.group(2)} {size_part}"
+        return f"{base} {quant_tag}" if quant_tag else base
+
+    m = re.match(r"(?i)(llama)[-_ ]*([0-9]+(?:\.[0-9]+)?)[-_ ]*([0-9]+(?:\.[0-9]+)?[bm])", name)
+    if m:
+        base = f"Llama {m.group(2)} {m.group(3).upper()}"
+        return f"{base} {quant_tag}" if quant_tag else base
+
+    m = re.match(r"(?i)(deepseek|mistral|granite)[-_ ]*(?:v|r)?([0-9]+(?:\.[0-9]+)?)?[-_ ]*([0-9]+(?:\.[0-9]+)?[bm])", name)
+    if m:
+        family = m.group(1).capitalize()
+        ver = f" {m.group(2)}" if m.group(2) else ""
+        size = f" {m.group(3).upper()}" if m.group(3) else ""
+        base = f"{family}{ver}{size}"
+        return f"{base} {quant_tag}" if quant_tag else base
+
     parts = name.split("-")
     if len(parts) >= 2:
         return " ".join(p.capitalize() for p in parts[:3])
@@ -111,12 +198,15 @@ def is_embedding_file(path: str | Path) -> bool:
 def detect_mmproj_variant(path: str | Path) -> str | None:
     """Auto-detect the multimodal projector variant (e.g. BF16, F16, F32, Q4_0) from filename."""
     name = Path(path).stem
-    m = re.search(r"(?i)(?:mmproj|clip)(?:[-_]model)?[-_]([a-zA-Z0-9_]+)", name)
-    if m:
-        return m.group(1).upper()
+    for var in ["BF16", "F16", "F32", "Q8_0", "Q4_K_M", "Q4_K_S", "Q4_0", "Q4_1", "Q5_0", "Q5_1"]:
+        if re.search(rf"(?i)(?:^|[-_]){re.escape(var)}(?:$|[-_])", name):
+            return var
     for var in ["BF16", "F16", "F32", "Q8_0", "Q4_K_M", "Q4_K_S", "Q4_0", "Q4_1", "Q5_0", "Q5_1"]:
         if var.lower() in name.lower():
             return var
+    m = re.search(r"(?i)(?:mmproj|clip)(?:[-_]model)?[-_]([a-zA-Z0-9_]+)", name)
+    if m:
+        return m.group(1).upper()
     return None
 
 
@@ -644,57 +734,122 @@ def resolve_tier0_model_path(model_input: str | Path | None = None) -> str:
 # Public resolvers (backward-compatible)
 # ---------------------------------------------------------------------------
 
-def resolve_model_path(model_input: str | Path | None = None) -> Path:
-    """Resolve an LLM .gguf model path from a filepath, subfolder, filename, or config."""
-    cand_input = model_input or os.environ.get(MODEL_PATH_ENV)
+
+def _resolve_single_model_candidate(
+    cand_input: str | Path | None,
+    allow_fuzzy: bool = True,
+) -> Path | None:
+    """Resolve a single candidate path/name/shorthand to an existing GGUF file, or None."""
     if not cand_input:
+        return None
+
+    p = Path(cand_input)
+    if not p.is_absolute():
+        cand_p = PROJECT_ROOT / p
+        if cand_p.exists():
+            p = cand_p
+
+    # Direct file check
+    if p.is_file() and not is_mmproj_file(p):
+        return p
+
+    # Direct folder check: pick the primary non-mmproj .gguf in this subfolder
+    if p.is_dir():
+        for sub in p.glob("*.gguf"):
+            if not is_mmproj_file(sub) and not is_embedding_file(sub):
+                return sub
+
+    # Exact matching against scanned models
+    cand_str = str(cand_input).replace("\\", "/").rstrip("/")
+    cand_name = Path(cand_input).name
+    cand_stem = Path(cand_input).stem
+    scanned = scan_models()
+    for m in scanned:
+        if (
+            m["path"] == cand_str
+            or m["filename"] == cand_name
+            or m.get("folder") == cand_name
+            or m.get("folder") == cand_stem
+            or Path(m["filename"]).stem == cand_stem
+        ):
+            return Path(m["full_path"])
+
+    if not allow_fuzzy:
+        return None
+
+    # Flexible shorthand / substring matching (e.g. '26b', 'e4b', 'e2b')
+    cand_lower = cand_str.lower()
+    for m in scanned:
+        if cand_lower in m["filename"].lower() or cand_lower in m.get("folder", "").lower():
+            return Path(m["full_path"])
+
+    # Flexible family / prefix matching (e.g. 'gemma-4' in 'models/gemma-4-E2B...')
+    family_m = re.match(r"(?i)([a-z0-9]+[-_][a-z0-9]+)", cand_name)
+    if family_m:
+        family_prefix = family_m.group(1).lower()
+        for m in scanned:
+            if family_prefix in m["filename"].lower() or family_prefix in m.get("folder", "").lower():
+                return Path(m["full_path"])
+
+    return None
+
+
+def resolve_model_path(model_input: str | Path | None = None) -> Path:
+    """Resolve an LLM .gguf model path, with automatic NVFP4 pre-Blackwell fallback."""
+    if model_input:
+        resolved = _resolve_single_model_candidate(model_input, allow_fuzzy=True)
+        if resolved is not None:
+            if is_nvfp4_model_path(resolved) and not is_blackwell_gpu():
+                cc = get_cuda_compute_capability()
+                cc_str = f"SM {cc[0]}.{cc[1]}" if cc else "CPU/unknown"
+                print(
+                    f"[config] Note: NVFP4 model selected on {cc_str} GPU; "
+                    f"llama.cpp will execute via MMQ/vec_dot dequantization."
+                )
+            return resolved
+    else:
+        env_model = os.environ.get(MODEL_PATH_ENV)
         profile = get_active_profile()
-        cand_input = profile.get("model", {}).get("model_path")
+        model_section = profile.get("model", {}) if isinstance(profile, dict) else {}
+        cand_input = env_model or model_section.get("model_path")
+        fallback_input = os.environ.get(FALLBACK_MODEL_PATH_ENV) or model_section.get("fallback_model_path")
 
-    if cand_input:
-        p = Path(cand_input)
-        if not p.is_absolute():
-            cand_p = PROJECT_ROOT / p
-            if cand_p.exists():
-                p = cand_p
+        allow_pre_blackwell = (
+            os.environ.get(ALLOW_NVFP4_PRE_BLACKWELL_ENV, "").strip().lower()
+            in ("1", "true", "yes")
+        )
+        cc = get_cuda_compute_capability()
+        blackwell = is_blackwell_gpu(cc)
 
-        # Direct file check
-        if p.is_file() and not is_mmproj_file(p):
-            return p
+        primary = _resolve_single_model_candidate(cand_input, allow_fuzzy=False)
+        fallback = _resolve_single_model_candidate(fallback_input, allow_fuzzy=False)
 
-        # Direct folder check: pick the primary non-mmproj .gguf in this subfolder
-        if p.is_dir():
-            for sub in p.glob("*.gguf"):
-                if not is_mmproj_file(sub):
-                    return sub
+        if primary is not None:
+            if is_nvfp4_model_path(primary) and not blackwell and not allow_pre_blackwell:
+                if fallback is not None:
+                    cc_str = f"SM {cc[0]}.{cc[1]}" if cc else "non-CUDA"
+                    print(
+                        f"[config] Pre-Blackwell GPU detected ({cc_str}); "
+                        f"switching from NVFP4 to fallback model: {fallback}"
+                    )
+                    return fallback
+                print(
+                    "[config] Note: Pre-Blackwell GPU detected with NVFP4 model and no "
+                    "fallback_model_path found; running NVFP4 via MMQ dequantization."
+                )
+            return primary
 
-        # Flexible matching against scanned models
-        cand_str = str(cand_input).replace("\\", "/").rstrip("/")
-        cand_name = Path(cand_input).name
-        cand_stem = Path(cand_input).stem
-        for m in scan_models():
-            if (
-                m["path"] == cand_str
-                or m["filename"] == cand_name
-                or m.get("folder") == cand_name
-                or m.get("folder") == cand_stem
-                or Path(m["filename"]).stem == cand_stem
-            ):
-                return Path(m["full_path"])
+        if fallback is not None:
+            print(f"[config] Primary model not found; using fallback model: {fallback}")
+            return fallback
 
-        # Flexible shorthand / substring matching (e.g. '26b', 'e4b', 'e2b')
-        cand_lower = cand_str.lower()
-        for m in scan_models():
-            if cand_lower in m["filename"].lower() or cand_lower in m.get("folder", "").lower():
-                return Path(m["full_path"])
+        primary_fuzzy = _resolve_single_model_candidate(cand_input, allow_fuzzy=True)
+        if primary_fuzzy is not None:
+            return primary_fuzzy
 
-        # Flexible family / prefix matching (e.g. 'gemma-4' in 'models/gemma-4-E2B...')
-        family_m = re.match(r"(?i)([a-z0-9]+[-_][a-z0-9]+)", cand_name)
-        if family_m:
-            family_prefix = family_m.group(1).lower()
-            for m in scan_models():
-                if family_prefix in m["filename"].lower() or family_prefix in m.get("folder", "").lower():
-                    return Path(m["full_path"])
+        fallback_fuzzy = _resolve_single_model_candidate(fallback_input, allow_fuzzy=True)
+        if fallback_fuzzy is not None:
+            return fallback_fuzzy
 
     # Fallback to smallest available model on disk, else DEFAULT_MODEL_PATH
     smallest = get_smallest_model()
@@ -780,7 +935,11 @@ def resolve_llm_kwargs() -> dict:
             mmproj = None
         else:
             cand = PROJECT_ROOT / cfg_mmproj if not Path(cfg_mmproj).is_absolute() else Path(cfg_mmproj)
-            mmproj = cand if cand.is_file() else resolve_mmproj_path(resolved_model)
+            if cand.is_file() and cand.parent.resolve() == resolved_model.parent.resolve():
+                mmproj = cand
+            else:
+                sibling_mmproj = resolve_mmproj_path(resolved_model)
+                mmproj = sibling_mmproj if sibling_mmproj is not None else (cand if cand.is_file() else None)
     else:
         mmproj = resolve_mmproj_path(resolved_model)
 
@@ -814,6 +973,8 @@ def resolve_llm_kwargs() -> dict:
         "n_ubatch": profile.get("n_ubatch"),
         "type_k": type_k,
         "type_v": type_v,
+        "n_threads": profile.get("n_threads", model_section.get("n_threads")),
+        "n_threads_batch": profile.get("n_threads_batch", model_section.get("n_threads_batch")),
         "sparse_logit_proj": resolve_sparse_logit_proj(),
     }
 

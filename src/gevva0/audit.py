@@ -107,7 +107,7 @@ def explain_decision(
     """Extract verbatim source quotes and rationale AFTER decision is locked."""
     start_t = time.perf_counter()
 
-    with engine._lock:
+    with engine._lock, engine._full_vocab_scope():
         if image_bytes_list and engine.has_vision:
             b64_urls = [
                 f"data:image/png;base64,{base64.b64encode(b).decode('utf-8')}"

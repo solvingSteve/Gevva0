@@ -8,6 +8,7 @@
   "type_v": 1,
   "model": {
     "model_path": "models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+    "fallback_model_path": "models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
     "mmproj_path": "models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL/mmproj-BF16.gguf",
     "n_gpu_layers": -1,
     "verbose": false
@@ -20,5 +21,16 @@
     "cyclic_debias": false,
     "kv_branching": true,
     "kv_branching_min_tokens": 2048
+  },
+  "tier1": {
+    "w_lumen": 2.59,
+    "lambda_veto": 100.0,
+    "temperature_llm": 1.45,
+    "entropy_floor": 0.05,
+    "entropy_ceiling": 0.55,
+    "hard_gate_entropy": 0.32,
+    "confidence_threshold": 0.65,
+    "entropy_threshold": 0.55,
+    "margin_threshold": 0.2
   }
 }

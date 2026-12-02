@@ -40,16 +40,19 @@ def main():
     ap.add_argument("--levels", type=int, default=3)
     ap.add_argument("--real", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--pacman-cartridge", action="store_true", default=True, help="Auto-load LUMEN cartridge matching 'pacman'")
+    ap.add_argument("--no-pacman-cartridge", action="store_false", dest="pacman_cartridge", help="Disable auto-loading LUMEN pacman cartridge")
     args = ap.parse_args()
     if args.real:
         from brain import Gevva0Brain
-        brain = Gevva0Brain()
+        brain = Gevva0Brain(pacman_cartridge=args.pacman_cartridge)
         brain.load()
     else:
         from brain import SimulatedBrain
-        brain = SimulatedBrain()
+        brain = SimulatedBrain(pacman_cartridge=args.pacman_cartridge)
         brain.realtime = False
         brain.load()
+    print(f"[Headless Pac-Man] Brain={brain.name} | LUMEN={brain.use_lumen} | Cartridge={brain.cartridge_status_msg}", flush=True)
     res = []
     for i in range(args.games):
         t0 = time.perf_counter()

@@ -34,6 +34,7 @@ class RolloutResult:
     eaten: int
     died_on_path: bool
     dots: int
+    cleared: bool = False
 
 
 class _Budget:
@@ -53,8 +54,8 @@ def _lethal_gap(g: Game) -> float:
 
 
 def _run_until(g: Game, end, t_limit: float, start_tile) -> tuple[str, float]:
-    """Advance until Pac-Man enters `end` (after leaving start), dies, or time runs out.
-    Returns (status, min_gap) with status in {'arrived', 'dead', 'horizon', 'stuck'}."""
+    """Advance until Pac-Man enters `end` (after leaving start), dies, clears the level, or time runs out.
+    Returns (status, min_gap) with status in {'arrived', 'dead', 'cleared', 'horizon', 'stuck'}."""
     left_start = g.pac.tile != start_tile
     deaths0 = g.deaths
     min_gap = 99.0
@@ -67,7 +68,7 @@ def _run_until(g: Game, end, t_limit: float, start_tile) -> tuple[str, float]:
         if g.deaths > deaths0 or g.dying > 0:
             return "dead", 0.0
         if g.level_clear_timer > 0:
-            return "horizon", min_gap
+            return "cleared", min_gap
         gap = _lethal_gap(g)
         if gap < min_gap:
             min_gap = gap
@@ -81,13 +82,14 @@ def _run_until(g: Game, end, t_limit: float, start_tile) -> tuple[str, float]:
     return "horizon", min_gap
 
 
-def _explore(g: Game, node, t_end: float, budget: _Budget) -> tuple[float, int, float, int]:
+def _explore(g: Game, node, t_end: float, budget: _Budget) -> tuple[float, int, float, int, bool]:
     """At junction `node` (Pac-Man entering its tile), branch over exits.
-    Returns (best_survival_time_abs, outs, best_min_gap, best_eaten)."""
+    Returns (best_survival_time_abs, outs, best_min_gap, best_eaten, any_cleared)."""
     if g.time >= t_end:
-        return g.time, 1, 99.0, 0
-    best = (g.time, 0, 0.0, 0)
+        return g.time, 1, 99.0, 0, False
+    best = (g.time, 0, 0.0, 0, False)
     outs = 0
+    any_cleared = False
     arrival = g.pac.dir
     for e in exits(node):
         if e == OPPOSITE[arrival] or budget.n <= 0:
@@ -102,16 +104,19 @@ def _explore(g: Game, node, t_end: float, budget: _Budget) -> tuple[float, int, 
         eaten0 = c.ghosts_eaten_total
         status, gap = _run_until(c, nxt, t_end, node)
         if status == "dead":
-            cand = (c.time, 0, 0.0, 0)
+            cand = (c.time, 0, 0.0, 0, False)
+        elif status == "cleared":
+            cand = (t_end, 2, gap, c.ghosts_eaten_total - eaten0, True)
         elif status in ("horizon", "stuck"):
-            cand = (t_end, 1, gap, c.ghosts_eaten_total - eaten0)
+            cand = (t_end, 1, gap, c.ghosts_eaten_total - eaten0, False)
         else:
-            st, o, sub_gap, sub_eat = _explore(c, nxt, t_end, budget)
-            cand = (st, o, min(gap, sub_gap), c.ghosts_eaten_total - eaten0 + sub_eat)
+            st, o, sub_gap, sub_eat, sub_clr = _explore(c, nxt, t_end, budget)
+            cand = (st, o, min(gap, sub_gap), c.ghosts_eaten_total - eaten0 + sub_eat, sub_clr)
         outs += cand[1]
-        if (cand[0], cand[2]) > (best[0], best[2]):
+        any_cleared = any_cleared or cand[4]
+        if (cand[4], cand[0], cand[2]) > (best[4], best[0], best[2]):
             best = cand
-    return best[0], outs, best[2], best[3]
+    return best[0], outs, best[2], best[3], any_cleared
 
 
 def rollout_route(game: Game, opt, horizon: float = HORIZON, budget_nodes: int = MAX_NODES) -> RolloutResult:
@@ -132,17 +137,26 @@ def rollout_route(game: Game, opt, horizon: float = HORIZON, budget_nodes: int =
     speed = max(game.pac_speed(), 1e-3)
     path_time = len(opt.path) / speed
     t_end = t0 + max(horizon, path_time + 1.2)
-    dots0 = len(g.dots)
+    dots_left0 = g.dots_left
     eaten0 = g.ghosts_eaten_total
     status, gap = _run_until(g, opt.end, t_end, start_tile)
     if status == "dead":
-        return RolloutResult(g.time - t0, 0, 0.0, 0, True, dots0 - len(g.dots))
+        return RolloutResult(g.time - t0, 0, 0.0, 0, True, dots_left0 - g.dots_left, False)
+    if status == "cleared":
+        return RolloutResult(t_end - t0, 2, gap, g.ghosts_eaten_total - eaten0, False, dots_left0 - g.dots_left, True)
     if status in ("horizon", "stuck"):
-        return RolloutResult(t_end - t0, 1, gap, g.ghosts_eaten_total - eaten0, False, dots0 - len(g.dots))
+        return RolloutResult(t_end - t0, 1, gap, g.ghosts_eaten_total - eaten0, False, dots_left0 - g.dots_left, False)
     budget = _Budget(budget_nodes)
-    st, outs, sub_gap, sub_eat = _explore(g, opt.end, t_end, budget)
-    return RolloutResult(st - t0, outs, min(gap, sub_gap), g.ghosts_eaten_total - eaten0 + sub_eat,
-                         False, dots0 - len(g.dots))
+    st, outs, sub_gap, sub_eat, sub_clr = _explore(g, opt.end, t_end, budget)
+    return RolloutResult(
+        st - t0,
+        max(outs, 2) if sub_clr else outs,
+        min(gap, sub_gap),
+        g.ghosts_eaten_total - eaten0 + sub_eat,
+        False,
+        dots_left0 - g.dots_left,
+        False,
+    )
 
 
 def _junction_of(opt):

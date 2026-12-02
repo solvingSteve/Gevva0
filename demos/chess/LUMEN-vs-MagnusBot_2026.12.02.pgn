@@ -1,0 +1,48 @@
+[Event "Play vs Bot"]
+[Date "2026.12.02"]
+[White "LUMEN"]
+[Black "Magnus Carlsen"]
+[Result "1-0"]
+[BlackElo "2882"]
+[WhiteElo "3069"]
+[Termination "by checkmate"]
+[EndDate "2026.12.02"]
+
+1. Nf3 c5 {I'm the 16th undisputed world chess champion...} 2. e4 d6 {...and
+I've been the number #1 player in the world since 2011...} 3. d4 cxd4 {...let's
+see how long you last. Good luck $1} 4. Nxd4 Nf6 {I can appreciate a good knight
+every once in awhile.} 5. Nc3 {It's good to see you find defensive moves like
+that.} 5... g6 {Tweet at me if you beat my bot so I can ignore it.} 6. f3 Bg7
+{This is a fun way of developing.} 7. Be3 Nc6 8. Qd2 O-O {King safety is
+important indeed $1} 9. g4 {This is an interesting position.} 9... Nxd4 {Let's
+trade.} 10. Bxd4 {Materially we are equal. Positionally, you have a slight
+edge.} 10... Nd7 11. Bxg7 {Thank you for trading.} 11... Kxg7 {Takes.} 12. O-O-O
+{It’s nice of you to take care of your king $1} 12... h6 {This move is excellent,
+if I do say so myself.} 13. f4 {Sure, why not.} 13... Nc5 {I don't really make
+small talk when I play. I can't control what the bot version of me does,
+though.} 14. Rg1 Bd7 15. g5 {That seems like a smart, reasonable move.} 15...
+hxg5 16. Rxg5 {I like that move for you.} 16... Bc6 {I'm quite good in positions
+with a strong bishop like this. Also, all other positions.} 17. Bc4 {Smart
+move.} 17... b5 {I don't think the best move is obvious here.} 18. Bd5 {It seems
+like you want my bishop.} 18... Bxd5 {Let's make a trade.} 19. Nxd5 {My rating
+is almost 2900. Is there any tougher bot you can find $2} 19... e6 {I normally do
+what my intuition tells me to. Most of the time spent thinking is just to
+double-check.} 20. Qc3+ {I really like that move. Pat yourself on the back.}
+20... e5 {Let's step out of that.} 21. Rg2 Rc8 {I've won the world title in
+every time control.} 22. f5 {Very reasonable, yes.} 22... Qh4 {What do you think
+of this move $2 I think it's pretty good.} 23. f6+ {You're making some good
+moves.} 23... Kh7 {Let's sidestep here.} 24. Qf3 Nxe4 {Let's take.} 25. Rg4 {It
+seems like you've created a few threats...} 25... Qh5 {I really appreciate how
+powerful the queen is. Such a fun piece to move.} 26. Ne3 {You're down material,
+but I quite like your position.} 26... Nc5 {The real me would probably play a
+better move, but the bot me will settle for that.} 27. Qg3 {Now your rook can
+move again. Not bad.} 27... Nd7 28. Rh4 {I like that move for you.} 28... Nxf6
+{I hope my bot doesn't say something every time I make the best move. It's
+probably quite annoying.} 29. Rxd6 {My knight is starting to feel some
+pressure.} 29... Qxh4 {I think I'll take.} 30. Qxh4+ {How dare you $2} 30... Nh5
+{Let's block that.} 31. Qg5 {Good move.} 31... Rce8 {Even I need to defend
+sometime.} 32. Nf5 Re6 33. Rxe6 {Not many people can reach an endgame against
+me. And even less win.} 33... fxe6 {Let's go here.} 34. Qh6+ Kg8 35. Qxg6+ Kh8
+36. Qxh5+ Kg8 37. Qg6+ {When you play me, your king is never safe.} 37... Kh8
+38. Qg7# {Congrats $1 Fortunately for me, this was not a World Chess Championship
+game.} 1-0

@@ -1,0 +1,66 @@
+# Example lichess-bot configuration targeting Gevva0's LUMEN + Chess_Expert UCI Engine.
+# Usage with https://github.com/lichess-bot-devs/lichess-bot :
+#   1. Copy this file to your lichess-bot directory as `config.yml`
+#   2. Insert your Lichess BOT API token below
+#   3. Adjust `dir` to your local Gevva0 repository path
+
+token: "YOUR_LICHESS_BOT_API_TOKEN"
+url: "https://lichess.org/"
+
+engine:
+  dir: "/path/to/Gevva0"
+  name: "uv"
+  interpreter: ""
+  interpreter_options: []
+  # To enable GPU Gemma 4 26B Tier 1 fusion, append "--use-llm" to engine_options or command args.
+  protocol: "uci"
+  ponder: false
+  draw_or_resign:
+    resign_enabled: true
+    resign_move: 3
+    resign_for_egtb_minus_two: false
+    resign_score: -900
+    offer_draw_enabled: true
+    offer_draw_for_egtb_zero: false
+    offer_draw_moves: 10
+    offer_draw_score: 0
+    offer_draw_pieces: 10
+  uci_options:
+    UCI_LimitStrength: false
+    UCI_Elo: 1500
+    SearchDepth: 4
+    UseLumen: true
+    UseLLM: false
+    LoadPouBank: false
+    MoveOverhead: 100
+  # Note: If your lichess-bot version expects a direct executable + args instead of `uv`,
+  # set `name: "/path/to/Gevva0/.venv/Scripts/python.exe"` and pass
+  # `interpreter_options: ["demos/chess/uci_engine.py"]`.
+
+challenge:
+  concurrency: 1
+  sort_by: "best"
+  accept_bot: true
+  only_bot: false
+  max_increment: 60
+  min_increment: 0
+  max_base: 1800
+  min_base: 60
+  variants:
+    - standard
+  time_controls:
+    - bullet
+    - blitz
+    - rapid
+  modes:
+    - casual
+    - rated
+
+matchmaking:
+  allow_matchmaking: false
+  challenge_interval: 30
+  challenge_initial_time:
+    - 180
+  challenge_increment:
+    - 2
+  challenge_mode: "casual"

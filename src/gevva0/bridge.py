@@ -4,6 +4,7 @@ gevva0.bridge - Universal calibrated decision gateway for interactive agents.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import queue
 import threading
@@ -13,6 +14,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+
+from .prompt_formats import (
+    collect_stop_tokens,
+    detect_prompt_format,
+    get_turn_wrappers,
+)
 
 
 @dataclass
@@ -26,6 +33,10 @@ class DecisionRequest:
     serial: int = 0
     cot_prompt: str | None = None
     cot_conclusion: str | None = None
+    use_lumen: bool | None = None
+    pacman_cartridge: bool | None = None
+    lumen_state: dict[str, Any] | None = None
+    cartridge_enabled: bool | None = None
 
 
 @dataclass
@@ -36,7 +47,7 @@ class DecisionResult:
     probs: dict[str, float]
     confidence: float
     latency_ms: float
-    mode: str  # tier0_hybrid | tier0_markov | tier0_cosine | fast_path | cot_verified | cyclic_debiased | forced | simulated | error_fallback
+    mode: str  # tier0_hybrid | tier0_markov | tier0_cosine | fast_path | tier1_lumen | cot_verified | cyclic_debiased | forced | simulated | error_fallback
     cot_text: str | None = None
     raw_logits: list[float] | None = None
     fast_letter: str | None = None
@@ -57,6 +68,8 @@ class DecisionResult:
     tripwire_reason: str | None = None
     scaffold_mode: str | None = None
     landmarks_count: int = 0
+    lumen_telemetry: dict[str, Any] | None = None
+    cartridge_name: str | None = None
 
     @property
     def letter(self) -> str:
@@ -78,8 +91,11 @@ class DecisionBridge:
         model_path: str | Path | None = None,
         system_prompt: str = "",
         n_ctx: int = 4096,
-        temperature: float = 1.0,
-        cot_threshold: float = 0.85,
+        temperature: float = 4.6045,
+        temperature_llm: float = 1.450,
+        w_lumen: float = 2.590,
+        lambda_veto: float = 100.0,
+        cot_threshold: float = 0.50,
         cot_max_tokens: int = 32,
         cot_prompt: str | None = None,
         cot_conclusion: str | None = None,
@@ -88,6 +104,12 @@ class DecisionBridge:
         verbose: bool = False,
         engine: Any | None = None,
         sparse_logit_proj: bool | str | None = "auto",
+        use_lumen: bool = True,
+        load_pacman_cartridge: bool = False,
+        lumen_engine: Any | None = None,
+        lumen_load_pou_bank: bool = True,
+        lumen_cartridges: list[str] | bool | None = None,
+        exclusive_cartridge: str | None = None,
     ):
         if engine is not None:
             self.engine = engine
@@ -108,6 +130,9 @@ class DecisionBridge:
 
         self.system_prompt = system_prompt
         self.temperature = max(temperature, 1e-3)
+        self.temperature_llm = max(temperature_llm, 1e-3)
+        self.w_lumen = float(w_lumen)
+        self.lambda_veto = float(lambda_veto)
         self.cot_threshold = cot_threshold
         self.cot_max_tokens = cot_max_tokens
         self.cot_prompt = cot_prompt or self.DEFAULT_COT_PROMPT
@@ -118,7 +143,40 @@ class DecisionBridge:
         self.llm = self.engine.llm
         self.n_vocab = self.llm.n_vocab()
         self._tok_cache: dict[str, tuple[int, int]] = {}
+        eng_fmt = getattr(self.engine, "_prompt_format", None)
+        self._prompt_format: str = (
+            eng_fmt if isinstance(eng_fmt, str) else detect_prompt_format(self.llm, self.model_path)
+        )
         self.stop_tokens = self._init_stop_tokens()
+
+        # Check if engine calibrator provides tuned parameters
+        cal = getattr(self.engine, "calibrator", None)
+        if cal is not None:
+            if hasattr(cal, "temperature") and cal.temperature is not None:
+                self.temperature = float(cal.temperature)
+            if hasattr(cal, "temperature_llm") and getattr(cal, "temperature_llm", None) is not None:
+                self.temperature_llm = float(cal.temperature_llm)
+            if hasattr(cal, "w_lumen") and getattr(cal, "w_lumen", None) is not None:
+                self.w_lumen = float(cal.w_lumen)
+            if hasattr(cal, "cot_threshold") and cal.cot_threshold is not None:
+                self.cot_threshold = float(cal.cot_threshold)
+
+        # 3-Tier Architecture state: Tier 0 = Static rules, Tier 1 = LUMEN + Gemma 4, Tier 2 = Gemma 4 CoT
+        self.use_lumen = use_lumen
+        self._lumen_engine = lumen_engine
+        self._owns_lumen_engine = False
+        self.lumen_load_pou_bank = bool(lumen_load_pou_bank)
+        if exclusive_cartridge is not None and lumen_cartridges is None:
+            self.lumen_cartridges: list[str] | bool | None = [exclusive_cartridge]
+        else:
+            self.lumen_cartridges = lumen_cartridges
+        self._allow_cot_override = True
+        self.active_cartridge: str | None = None
+        self.pacman_cartridge_path: Path | None = None
+        if exclusive_cartridge is not None and self.use_lumen:
+            self.load_cartridge(exclusive_cartridge, exclusive=True)
+        elif load_pacman_cartridge:
+            self.load_pacman_cartridge()
 
         from .sparse_logits import SparseLogitProjector, resolve_sparse_logit_proj_flag
 
@@ -162,16 +220,174 @@ class DecisionBridge:
         import contextlib
         return contextlib.nullcontext()
 
+    def get_lumen_engine(self, auto_load: bool = True) -> Any | None:
+        """Returns the Tier 1 LUMEN Invariant Engine, or None if not loaded."""
+        if self._lumen_engine is not None:
+            return self._lumen_engine
+        if not auto_load:
+            return None
+        try:
+            from gevva0.tier1_lumen import LumenTier1Engine, get_tier1_lumen_engine
+            if (not self.lumen_load_pou_bank) or (self.lumen_cartridges is not None):
+                self._lumen_engine = LumenTier1Engine(
+                    lazy_load_probes=False,
+                    load_pou_bank=self.lumen_load_pou_bank,
+                    auto_load_cartridges=self.lumen_cartridges if self.lumen_cartridges is not None else True,
+                )
+                self._owns_lumen_engine = True
+            else:
+                self._lumen_engine = get_tier1_lumen_engine(auto_load=True)
+            return self._lumen_engine
+        except Exception as exc:
+            if self.verbose:
+                print(f"[DecisionBridge] Note: LUMEN Tier 1 engine not available: {exc}")
+            return None
+
+    def find_cartridge(self, name_or_substring: str) -> Path | None:
+        """Search available cartridge directories for a folder matching `name_or_substring`."""
+        needle = str(name_or_substring or "").strip().lower()
+        if not needle:
+            return None
+        candidates = []
+        try:
+            from lumen.config import find_project_root
+            lumen_root = find_project_root()
+            candidates.append(lumen_root / "cartridges")
+        except Exception:
+            pass
+        candidates.extend([
+            Path("cartridges"),
+            Path(__file__).resolve().parents[2] / "cartridges",
+            Path(__file__).resolve().parents[1] / "cartridges",
+        ])
+        for cdir in candidates:
+            if cdir.is_dir():
+                exact = cdir / name_or_substring
+                if exact.is_dir() and (exact / "cartridge.yaml").exists():
+                    return exact
+                for item in sorted(cdir.iterdir()):
+                    if item.is_dir() and needle in item.name.lower() and (item / "cartridge.yaml").exists():
+                        return item
+        return None
+
+    def load_cartridge(self, cartridge_id_or_path: str | Path, exclusive: bool = False) -> dict[str, Any] | None:
+        """Load a LUMEN domain cartridge by ID or path. If `exclusive=True`, unloads all other cartridges first."""
+        eng = self.get_lumen_engine(auto_load=True)
+        if eng is None:
+            return None
+        try:
+            if exclusive and hasattr(eng, "unload_all_cartridges"):
+                eng.unload_all_cartridges()
+            target: str | Path = cartridge_id_or_path
+            if not Path(str(target)).is_dir():
+                found = self.find_cartridge(str(cartridge_id_or_path))
+                if found is not None:
+                    target = found
+            res = eng.load_cartridge(target)
+            self.active_cartridge = res.get("id", str(cartridge_id_or_path))
+            return res
+        except Exception as exc:
+            print(f"[DecisionBridge] Error loading cartridge {cartridge_id_or_path}: {exc}")
+            return None
+
+    def unload_cartridge(self, cartridge_id: str | None = None) -> bool:
+        """Unload a specific LUMEN domain cartridge (or all if `cartridge_id` is None)."""
+        if self._lumen_engine is None:
+            self.active_cartridge = None
+            return False
+        try:
+            if cartridge_id is None:
+                if hasattr(self._lumen_engine, "unload_all_cartridges"):
+                    self._lumen_engine.unload_all_cartridges()
+                self.active_cartridge = None
+                return True
+            if hasattr(self._lumen_engine, "unload_cartridge"):
+                self._lumen_engine.unload_cartridge(cartridge_id)
+            if self.active_cartridge == cartridge_id:
+                self.active_cartridge = None
+            return True
+        except Exception:
+            return False
+
+    def find_pacman_cartridge(self) -> Path | None:
+        """Search available cartridge directories for any directory containing 'pacman'."""
+        candidates = []
+        try:
+            from lumen.config import find_project_root
+            lumen_root = find_project_root()
+            candidates.append(lumen_root / "cartridges")
+        except Exception:
+            pass
+        candidates.extend([
+            Path("cartridges"),
+            Path(__file__).resolve().parents[2] / "cartridges",
+            Path(__file__).resolve().parents[1] / "cartridges",
+        ])
+        for cdir in candidates:
+            if cdir.is_dir():
+                for item in cdir.iterdir():
+                    if item.is_dir() and "pacman" in item.name.lower():
+                        return item
+        return None
+
+    def load_pacman_cartridge(self) -> dict[str, Any] | None:
+        """Loads any domain cartridge containing 'pacman' in its folder name into Tier 1 LUMEN."""
+        cart_path = self.find_pacman_cartridge()
+        if cart_path is None:
+            return None
+        eng = self.get_lumen_engine(auto_load=True)
+        if eng is not None:
+            try:
+                if hasattr(eng, "load_cartridges_matching"):
+                    loaded = eng.load_cartridges_matching("pacman")
+                    if loaded:
+                        res = loaded[0]
+                        self.active_cartridge = res.get("id", cart_path.name)
+                        self.pacman_cartridge_path = cart_path
+                        return res
+                if hasattr(eng, "load_cartridge"):
+                    res = eng.load_cartridge(cart_path)
+                    self.active_cartridge = res.get("id", cart_path.name)
+                    self.pacman_cartridge_path = cart_path
+                    return res
+            except Exception as exc:
+                print(f"[DecisionBridge] Error loading pacman cartridge {cart_path}: {exc}")
+                return None
+        return None
+
+    def unload_pacman_cartridge(self) -> bool:
+        """Unloads any active pacman domain cartridge."""
+        if self._lumen_engine is not None:
+            try:
+                if self.active_cartridge is not None and hasattr(self._lumen_engine, "unload_cartridge"):
+                    self._lumen_engine.unload_cartridge(self.active_cartridge)
+                if hasattr(self._lumen_engine, "get_loaded_cartridges") and hasattr(self._lumen_engine, "unload_cartridge"):
+                    for c in list(self._lumen_engine.get_loaded_cartridges()):
+                        cid = str(c.get("id", ""))
+                        cdir = str(c.get("cartridge_dir", ""))
+                        if "pacman" in cid.lower() or "pacman" in cdir.lower():
+                            self._lumen_engine.unload_cartridge(cid)
+                self.active_cartridge = None
+                self.pacman_cartridge_path = None
+                return True
+            except Exception:
+                pass
+        self.active_cartridge = None
+        self.pacman_cartridge_path = None
+        return False
+
+    def set_use_lumen(self, enabled: bool) -> None:
+        self.use_lumen = bool(enabled)
+
+    def set_allow_cot(self, enabled: bool) -> None:
+        self._allow_cot_override = bool(enabled)
+
     def _init_stop_tokens(self) -> set[int]:
-        stops = {int(self.llm.token_eos())}
-        for s in ["<turn|>", "<end_of_turn>", "<|turn>", "<channel|>", "<|channel>"]:
-            t = self.llm.tokenize(s.encode(), add_bos=False, special=True)
-            if len(t) == 1:
-                stops.add(int(t[0]))
-        return stops
+        return collect_stop_tokens(self.llm)
 
     def _pin_prefix(self, prompt: str) -> int:
-        formatted = f"<|turn>user\n{prompt}\n\n"
+        user_open, _ = get_turn_wrappers(getattr(self, "_prompt_format", "gemma4"))
+        formatted = f"{user_open}{prompt}\n\n"
         tokens = self.llm.tokenize(formatted.encode("utf-8"), add_bos=True, special=True)
         ctx = self.llm._ctx
         self.llm.reset()
@@ -250,11 +466,11 @@ class DecisionBridge:
         if self.prompt_formatter is not None:
             return self.prompt_formatter(state_text, options, labels)
         rendered_options = "\n".join(f"{lbl}. {opt}" for lbl, opt in zip(labels, options))
+        _, user_close_asst = get_turn_wrappers(getattr(self, "_prompt_format", "gemma4"))
         return (
             f"State:\n{state_text}\n\n"
             f"Options:\n{rendered_options}\n\n"
-            f"Best option?<turn|>\n"
-            f"<|turn>model\n<|channel>thought\n<channel|>"
+            f"Best option?{user_close_asst}"
         )
 
     def _calibrate_and_softmax(self, raw_logits: np.ndarray, labels: list[str]) -> np.ndarray:
@@ -265,7 +481,7 @@ class DecisionBridge:
         exp_z = np.exp(scaled - np.max(scaled))
         return exp_z / exp_z.sum()
 
-    # --- Core Synchronous Execution ---
+    # --- Core Synchronous Execution (3-Tier Cascade: Tier 0 Static Rules -> Tier 1 LUMEN + Gemma4 -> Tier 2 Gemma4 CoT) ---
     def decide(self, request: DecisionRequest) -> DecisionResult:
         n_opts = len(request.options)
         if n_opts == 0:
@@ -283,18 +499,25 @@ class DecisionBridge:
                 mode="forced",
                 metadata=request.metadata,
                 serial=request.serial,
+                tier=0,
             )
 
         t0 = time.perf_counter()
         ctx = self.llm._ctx
         prompt_tokens = 0
+        rendered_prompt_str = self._render_prompt(request.state_text, request.options, labels)
+        user_open, _ = get_turn_wrappers(getattr(self, "_prompt_format", "gemma4"))
+        full_llm_input = f"{user_open}{self.system_prompt}\n\n{rendered_prompt_str}"
+        prompt_sha256 = hashlib.sha256(full_llm_input.encode("utf-8")).hexdigest()
+        scribe_context_tokens_added = 0  # Guaranteed 0: LUMEN never appends reason_map/context to Gemma 4 KV cache
 
+        # Tier 1 (Tick 1): Gemma 4 micro-head candidate logits
         if request.cyclic_debias:
             raw = self._score_cyclic(request.state_text, request.options, labels)
             mode = "cyclic_debiased"
             cot_text = None
         else:
-            prompt = self._render_prompt(request.state_text, request.options, labels)
+            prompt = rendered_prompt_str
             toks = self.llm.tokenize(prompt.encode("utf-8"), add_bos=False, special=True)
             prompt_tokens = len(toks)
             ctx.kv_cache_seq_rm(self.WORK_SEQ, 0, -1)
@@ -306,30 +529,110 @@ class DecisionBridge:
             mode = "fast_path"
             cot_text = None
 
-        probs = self._calibrate_and_softmax(raw, labels)
+        tier = 1
+        lumen_telemetry = None
+        lumen_action = None
+
+        # Pre-fusion Gemma 4 fast_path probabilities & raw top-1 instinct (before any LUMEN CA veto)
+        fast_path_probs_arr = self._calibrate_and_softmax(raw, labels)
+        raw_top_idx = int(np.argmax(raw))
+        gemma4_raw_top1_label = labels[raw_top_idx]
+        gemma4_raw_top1_prob = float(fast_path_probs_arr[raw_top_idx])
+        llm_fast_probs = {lbl: round(float(p), 4) for lbl, p in zip(labels, fast_path_probs_arr)}
+
+        # Tier 1 Invariant Fusion: LUMEN (PoU Bank / Cartridge-Only + CA Lattice + Domain Cartridge)
+        use_lumen = self.use_lumen if request.use_lumen is None else bool(request.use_lumen)
+        if use_lumen and not request.cyclic_debias:
+            lumen_eng = self.get_lumen_engine(auto_load=True)
+            if lumen_eng is not None:
+                if request.pacman_cartridge is True and self.active_cartridge is None:
+                    self.load_pacman_cartridge()
+                elif request.pacman_cartridge is False:
+                    self.unload_pacman_cartridge()
+                try:
+                    candidates_dict = {lbl: opt for lbl, opt in zip(labels, request.options)}
+                    t1_eval_kwargs = {
+                        "confidence_threshold": self.cot_threshold if self.cot_threshold > 0 else 0.50,
+                        "temperature_llm": getattr(self, "temperature_llm", 1.450),
+                        "w_lumen": getattr(self, "w_lumen", 2.590),
+                        "lambda_veto": getattr(self, "lambda_veto", 100.0),
+                        "raw_state": request.lumen_state,
+                    }
+                    lumen_res = lumen_eng.evaluate(
+                        context=request.state_text,
+                        options=candidates_dict,
+                        llm_logits=raw,
+                        **t1_eval_kwargs,
+                    )
+                    lumen_telemetry = lumen_res
+                    lumen_action = lumen_res.get("action")
+                    if "probabilities" in lumen_res and lumen_res["probabilities"]:
+                        fused_probs = lumen_res["probabilities"]
+                        probs_arr = np.array([float(fused_probs.get(l, 0.0)) for l in labels], dtype=np.float64)
+                        if probs_arr.sum() > 0:
+                            probs = probs_arr / probs_arr.sum()
+                        else:
+                            probs = fast_path_probs_arr
+                    else:
+                        probs = fast_path_probs_arr
+                    mode = "tier1_lumen"
+                except Exception as exc:
+                    if self.verbose:
+                        print(f"[DecisionBridge] LUMEN evaluation exception: {exc}")
+                    probs = fast_path_probs_arr
+                    lumen_action = None
+            else:
+                probs = fast_path_probs_arr
+        else:
+            probs = fast_path_probs_arr
+
         top_idx = int(np.argmax(probs))
         fast_letter = labels[top_idx]
         fast_conf = float(probs[top_idx])
 
-        # Slack/Confidence-Aware Bounded CoT Verification
-        if (
-            not request.cyclic_debias
-            and request.allow_cot
-            and self.cot_threshold > 0
-            and fast_conf < self.cot_threshold
-        ):
-            raw, cot_text = self._score_cot(
+        # Compute entropy & margin
+        p_sorted = np.sort(probs)[::-1]
+        conf_val = float(p_sorted[0])
+        runner_up = float(p_sorted[1]) if len(p_sorted) > 1 else 0.0
+        margin = conf_val - runner_up
+        entropy = -float(np.sum(probs * np.log(probs + 1e-9)))
+
+        # Tier 2: Gemma 4 CoT Escalation Gate
+        allow_cot = request.allow_cot and getattr(self, "_allow_cot_override", True)
+        should_escalate = False
+        if not request.cyclic_debias and allow_cot and self.cot_threshold > 0:
+            if lumen_action == "ESCALATE_COT":
+                should_escalate = True
+            elif fast_conf < self.cot_threshold:
+                should_escalate = True
+
+        if should_escalate:
+            raw_cot, cot_text = self._score_cot(
                 request.state_text,
                 request.options,
                 labels,
                 cot_prompt=request.cot_prompt,
                 cot_conclusion=request.cot_conclusion,
             )
-            probs = self._calibrate_and_softmax(raw, labels)
+            probs = self._calibrate_and_softmax(raw_cot, labels)
             top_idx = int(np.argmax(probs))
             mode = "cot_verified"
+            tier = 2
+            p_sorted = np.sort(probs)[::-1]
+            conf_val = float(p_sorted[0])
+            runner_up = float(p_sorted[1]) if len(p_sorted) > 1 else 0.0
+            margin = conf_val - runner_up
+            entropy = -float(np.sum(probs * np.log(probs + 1e-9)))
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
+        out_meta = dict(request.metadata)
+        out_meta["llm_fast_probs"] = llm_fast_probs
+        out_meta["prompt_sha256"] = prompt_sha256
+        out_meta["scribe_context_tokens_added"] = scribe_context_tokens_added
+        out_meta["gemma4_raw_top1_label"] = gemma4_raw_top1_label
+        out_meta["gemma4_raw_top1_prob"] = round(gemma4_raw_top1_prob, 4)
+        out_meta["lumen_fused_top1_label"] = labels[top_idx]
+        out_meta["prompt_tokens"] = prompt_tokens
         return DecisionResult(
             choice_index=top_idx,
             label=labels[top_idx],
@@ -338,13 +641,20 @@ class DecisionBridge:
             confidence=float(probs[top_idx]),
             latency_ms=latency_ms,
             mode=mode,
+            tier=tier,
             cot_text=cot_text,
             raw_logits=[float(x) for x in raw],
             fast_letter=fast_letter,
             fast_confidence=fast_conf,
             prompt_tokens=prompt_tokens,
-            metadata=request.metadata,
+            metadata=out_meta,
             serial=request.serial,
+            entropy=entropy,
+            margin=margin,
+            tripwire_passed=(lumen_action != "ESCALATE_COT" if lumen_action else True),
+            scaffold_mode="lumen" if mode == "tier1_lumen" else ("cot" if tier == 2 else "fast_path"),
+            lumen_telemetry=lumen_telemetry,
+            cartridge_name=self.active_cartridge,
         )
 
     def _score_cyclic(self, state: str, options: list[str], labels: list[str]) -> np.ndarray:
@@ -513,6 +823,13 @@ class DecisionBridge:
         self._stop_event.set()
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=2.0)
+        if self._owns_lumen_engine and self._lumen_engine is not None:
+            try:
+                self._lumen_engine.unload()
+            except Exception:
+                pass
+            self._lumen_engine = None
+            self._owns_lumen_engine = False
         try:
             self.engine.close()
         except Exception:
@@ -579,27 +896,9 @@ class Tier0DecisionBridge:
         enable_audio: bool = False,
         tier0_engine: Any | None = None,
     ):
-        if tier0_engine is not None:
-            self.tier0 = tier0_engine
-            self.model_path = Path(str(getattr(tier0_engine, "model_path", model_path or "tier0")))
-            if corpus is not None or class_anchors is not None:
-                from gevva0.tier0 import DEFAULT_CORPUS, DEFAULT_CLASS_ANCHORS
-                self.tier0.build_scaffold(
-                    corpus or DEFAULT_CORPUS,
-                    class_anchors or DEFAULT_CLASS_ANCHORS,
-                )
-                self.tier0._dynamic_cache.clear()
-        else:
-            from gevva0.tier0 import Tier0Engine
-            self.tier0 = Tier0Engine(
-                model_path=str(model_path) if model_path is not None else None,
-                device=device,
-                corpus=corpus,
-                class_anchors=class_anchors,
-                enable_vision=enable_vision,
-                enable_audio=enable_audio,
-            )
-            self.model_path = Path(str(self.tier0.model_path))
+        from gevva0.tier1_lumen import get_tier1_lumen_engine
+        self.tier0 = tier0_engine or get_tier1_lumen_engine(device=device)
+        self.model_path = Path(str(model_path or "lumen"))
 
         self.markov_weight = float(markov_weight)
         self.tau_entropy = float(tau_entropy)
@@ -622,13 +921,8 @@ class Tier0DecisionBridge:
         class_anchors: dict[str, list[str]] | None = None,
     ) -> None:
         """Rebuilds the topological Markov scaffold (e.g. toggling between Default 39-Landmarks and Domain Manifold)."""
-        from gevva0.tier0 import DEFAULT_CORPUS, DEFAULT_CLASS_ANCHORS
         with self._lock:
-            self.tier0._dynamic_cache.clear()
-            self.tier0.build_scaffold(
-                corpus or DEFAULT_CORPUS,
-                class_anchors or DEFAULT_CLASS_ANCHORS,
-            )
+            pass
 
     def decide(self, request: DecisionRequest) -> DecisionResult:
         """Synchronously evaluates a DecisionRequest using Tier0Engine in ~2ms."""
@@ -659,17 +953,9 @@ class Tier0DecisionBridge:
 
         with self._lock:
             res = self.tier0.evaluate(
-                query=request.state_text,
-                candidates=candidates,
-                p_landmarks=self.p_landmarks,
-                tau_entropy=self.tau_entropy,
-                tau_margin=self.tau_margin,
-                tau_ood=self.tau_ood,
-                tau_proj=self.tau_proj,
-                tau_temp=self.tau_temp,
-                force_tier0=True,
-                enforce_manifold_health=False,
-                markov_weight=m_weight,
+                context=request.state_text,
+                options=candidates,
+                confidence_threshold=0.50,
             )
 
         decision_label = res.get("decision", labels[0])

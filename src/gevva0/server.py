@@ -1,16 +1,39 @@
 import base64
+import inspect
 import json
+import sys
 import threading
 import time
+import warnings
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+# Compatibility shim: In newer Starlette (>=0.38 / 1.x), Router.__init__ dropped
+# 'on_startup' and 'on_shutdown' arguments, which some FastAPI versions still pass.
+try:
+    import starlette.routing
+    _orig_router_init = starlette.routing.Router.__init__
+    if "on_startup" not in inspect.signature(_orig_router_init).parameters:
+        def _patched_router_init(self, *args, **kwargs):
+            kwargs.pop("on_startup", None)
+            kwargs.pop("on_shutdown", None)
+            return _orig_router_init(self, *args, **kwargs)
+
+        starlette.routing.Router.__init__ = _patched_router_init
+except Exception:
+    pass
+
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+if __package__ in (None, ""):
+    _src_dir = Path(__file__).resolve().parent.parent
+    if str(_src_dir) not in sys.path:
+        sys.path.insert(0, str(_src_dir))
+    __package__ = "gevva0"
 
 from . import __version__
 from .calibration import TemperatureCalibrator, calibrate_model
@@ -36,6 +59,7 @@ from .config import (
     update_config_calibration,
 )
 from .engine import GemmaDecisionEngine, load_image_bytes
+from .rules import Tier0Action
 from .schema import AuditRequest, DecisionEvidence, DecisionResponse
 
 _UI_DASHBOARD_DIR = PROJECT_ROOT / "ui" / "web_dashboard"
@@ -56,7 +80,20 @@ class DecisionRequest(BaseModel):
     image_bytes: str | None = Field(None, description="Base64 encoded image string")
     confidence_threshold: float | None = Field(None, ge=0.0, le=1.0)
     escalate_threshold: float = Field(DEFAULT_ESCALATE_THRESHOLD, ge=0.0, le=1.0)
-    enable_rules: bool = Field(True, description="Enable Tier -1 Heuristic Rule Gateway.")
+    enable_rules: bool = Field(True, description="Enable Tier 0 Static Rule Gateway.")
+    # Tier 1 (LUMEN + Gemma 4 Invariant Engine)
+    use_lumen: bool = Field(True, description="Tier 1 compulsory: LUMEN Neuro-Symbolic Invariant Engine.")
+    w_lumen: float | None = Field(None, ge=0.0, description="Weight of LUMEN white-box invariant resonance.")
+    lambda_veto: float | None = Field(None, ge=0.0, description="Veto penalty for Cellular Automata precondition violations.")
+    temperature_llm: float | None = Field(None, ge=0.01, description="Platt scaling temperature for raw LLM logits.")
+    entropy_floor: float | None = Field(None, ge=0.0, le=1.0)
+    entropy_ceiling: float | None = Field(None, ge=0.0, le=1.0)
+    hard_gate_entropy: float | None = Field(None, ge=0.0, le=1.0)
+    tier1_confidence_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    tier1_entropy_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    tier1_margin_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    # Tier 2 (Hot-KV Bounded CoT)
+    cot_threshold: float | None = Field(None, ge=0.0, le=1.0)
     early_exit: bool = Field(False, description="Enable Tier 0 Topological Absorbing Early Exit.")
     force_tier0: bool = Field(False, description="Force Tier 0 evaluation even when manifold has fewer than 50 landmarks.")
     tier0_entropy_threshold: float | None = Field(None, ge=0.0, le=1.0)
@@ -113,6 +150,33 @@ class SwitchConfigRequest(BaseModel):
     temperature: float | None = Field(None, ge=0.01, le=50.0)
     vision: bool | None = Field(None, description="Enable or disable multimodal projector (Vision)")
     load_vision: bool | None = Field(None, description="Alias for vision")
+    cyclic_debias: bool | None = Field(None, description="Run cyclic label-permutation debiasing")
+    kv_branching: bool | None = Field(None, description="Enable KV-cache branching")
+    kv_branching_min_tokens: int | None = Field(None, ge=1)
+    # Tier 1 Fuser & Tripwires
+    w_lumen: float | None = Field(None, ge=0.0)
+    lambda_veto: float | None = Field(None, ge=0.0)
+    temperature_llm: float | None = Field(None, ge=0.01)
+    entropy_floor: float | None = Field(None, ge=0.0, le=1.0)
+    entropy_ceiling: float | None = Field(None, ge=0.0, le=1.0)
+    hard_gate_entropy: float | None = Field(None, ge=0.0, le=1.0)
+    tier1_confidence_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    tier1_entropy_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    tier1_margin_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    cartridges: list[str] | None = Field(None, description="Active cartridge IDs")
+
+
+class Tier1ConfigRequest(BaseModel):
+    w_lumen: float | None = Field(None, ge=0.0, description="LUMEN invariant resonance weight")
+    lambda_veto: float | None = Field(None, ge=0.0, description="CA lateral veto penalty")
+    temperature_llm: float | None = Field(None, ge=0.01, description="Platt scaling temperature for LLM logits")
+    entropy_floor: float | None = Field(None, ge=0.0, le=1.0)
+    entropy_ceiling: float | None = Field(None, ge=0.0, le=1.0)
+    hard_gate_entropy: float | None = Field(None, ge=0.0, le=1.0)
+    confidence_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    entropy_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    margin_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    cartridges: list[str] | None = Field(None, description="Active cartridge IDs")
 
 
 class LoadTier0Request(BaseModel):
@@ -122,13 +186,25 @@ class LoadTier0Request(BaseModel):
     audio: bool | None = Field(True, description="Enable audio encoder if supported by model")
 
 
+class CartridgeLoadRequest(BaseModel):
+    cartridge_id: str | None = Field(None, description="Cartridge ID under /cartridges/ (e.g. 'home_appliances')")
+    path: str | None = Field(None, description="Optional explicit filesystem path to cartridge folder")
+    all: bool = Field(False, description="If True, load all available cartridges")
+
+
+class CartridgeUnloadRequest(BaseModel):
+    cartridge_id: str | None = Field(None, description="Cartridge ID to unload (e.g. 'home_appliances')")
+    all: bool = Field(False, description="If True, unload all active cartridges")
+
+
 class ChatMessage(BaseModel):
     role: str = Field("user", description="Role: system, user, or assistant")
     content: Any = Field(..., description="Message text or multimodal content items")
 
 
 class ChatCompletionRequest(BaseModel):
-    messages: list[ChatMessage] = Field(..., description="List of messages in conversation")
+    messages: list[ChatMessage] | None = Field(None, description="List of messages in conversation")
+    prompt: str | None = Field(None, description="Optional direct prompt shorthand")
     model: str | None = Field(None, description="Optional model identifier")
     temperature: float = Field(0.7, ge=0.0, le=2.0)
     top_p: float = Field(0.95, ge=0.0, le=1.0)
@@ -136,6 +212,7 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = Field(False, description="Stream Server-Sent Events (SSE)")
     response_format: dict[str, Any] | None = Field(None, description="e.g. {'type': 'json_object'}")
     stop: list[str] | str | None = Field(None)
+    use_lumen: bool = Field(False, description="Constrain open-ended text streaming via LUMEN Invariant Engine & active cartridges")
 
 
 class GenerateRequest(BaseModel):
@@ -147,6 +224,7 @@ class GenerateRequest(BaseModel):
     json_mode: bool = Field(False, description="Enforce JSON object response format")
     stream: bool = Field(False, description="Stream Server-Sent Events (SSE)")
     image: str | None = Field(None, description="Base64 data URL, raw base64, or local file path")
+    use_lumen: bool = Field(False, description="Constrain text generation via LUMEN Invariant Engine")
 
 
 class ReloadRulesRequest(BaseModel):
@@ -167,14 +245,14 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # 1. Initialize Tier -1 Rule Gateway from RoutingRules JSON configuration
-        print("[startup] Initializing Tier -1 Rule-Based Gateway...")
+        # 1. Initialize Tier 0 Rule Gateway from RoutingRules JSON configuration
+        print("[startup] Initializing Tier 0 Rule-Based Gateway...")
         try:
             from .rules import get_rule_gateway
             gw = get_rule_gateway()
-            print(f"[startup] Tier -1 Gateway ready: {len(gw.rules)} rules loaded from {gw.active_file}")
+            print(f"[startup] Tier 0 Gateway ready: {len(gw.rules)} rules loaded from {gw.active_file}")
         except Exception as exc:
-            print(f"[startup] Tier -1 Gateway note: {exc}")
+            print(f"[startup] Tier 0 Gateway note: {exc}")
 
         # Models (Tier 0 Embedding & Backbone LLM) are loaded on-demand via UI or API.
         # Web UI and endpoints are available immediately without waiting for model loads.
@@ -212,14 +290,56 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, Any]:
         eng = _engine()
-        from .tier0 import is_tier0_loaded, get_tier0_engine
-        emb_loaded = is_tier0_loaded()
-        t0 = get_tier0_engine() if emb_loaded else None
-        m_count = int(getattr(t0, "M", 0)) if t0 else 0
+        from .tier1_lumen import is_tier1_lumen_loaded, get_tier1_lumen_engine
+        emb_loaded = is_tier1_lumen_loaded()
+        t1 = get_tier1_lumen_engine(auto_load=False) if emb_loaded else None
+        m_count = 1000 if (t1 and getattr(t1, "bank1000", None)) else 0
+        loaded_carts = t1.get_loaded_cartridges() if (t1 and hasattr(t1, "get_loaded_cartridges")) else []
+        loaded_cart_ids = [c["id"] for c in loaded_carts]
+
+        from .rules import get_rule_gateway
+        try:
+            gw = get_rule_gateway()
+            rules_cnt = len(gw.rules)
+            rules_file = gw.active_file
+        except Exception:
+            rules_cnt = 0
+            rules_file = None
+
+        tier0_info = {
+            "tier": 0,
+            "name": "Static Rules",
+            "status": "ready",
+            "rules_count": rules_cnt,
+            "active_file": rules_file,
+        }
+        tier1_info = {
+            "tier": 1,
+            "name": "LUMEN + Gemma 4 Invariant Engine",
+            "status": "ready" if emb_loaded else "idle",
+            "loaded": emb_loaded,
+            "pous_count": m_count,
+            "cartridges_count": len(loaded_carts),
+            "loaded_cartridges": loaded_cart_ids,
+        }
+        tier2_info = {
+            "tier": 2,
+            "name": "Hot-KV Bounded CoT Gemma 4",
+            "status": "ready" if eng is not None else "idle",
+            "loaded": eng is not None,
+            "model": eng.model_path if eng else None,
+        }
 
         if eng is None:
             return {
-                "status": "ok" if emb_loaded else "no_model_loaded",
+                "status": "no_model_loaded",
+                "tier0": tier0_info,
+                "tier1": tier1_info,
+                "tier2": tier2_info,
+                "tier1_loaded": emb_loaded,
+                "cartridges_count": len(loaded_carts),
+                "loaded_cartridges": loaded_cart_ids,
+                "rules_count": rules_cnt,
                 "llm_loaded": False,
                 "embedding_loaded": emb_loaded,
                 "landmarks_count": m_count,
@@ -248,6 +368,13 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
 
         return {
             "status": "ok",
+            "tier0": tier0_info,
+            "tier1": tier1_info,
+            "tier2": tier2_info,
+            "tier1_loaded": emb_loaded,
+            "cartridges_count": len(loaded_carts),
+            "loaded_cartridges": loaded_cart_ids,
+            "rules_count": rules_cnt,
             "llm_loaded": True,
             "embedding_loaded": emb_loaded,
             "landmarks_count": m_count,
@@ -402,6 +529,36 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
             cfg["decision"]["cot_temp"] = req.cot_temp
         if req.max_cot_tokens is not None:
             cfg["decision"]["cot_max_tokens"] = req.max_cot_tokens
+        if req.cot_threshold is not None:
+            cfg["decision"]["cot_threshold"] = req.cot_threshold
+        if req.cyclic_debias is not None:
+            cfg["decision"]["cyclic_debias"] = req.cyclic_debias
+        if req.kv_branching is not None:
+            cfg["decision"]["kv_branching"] = req.kv_branching
+        if req.kv_branching_min_tokens is not None:
+            cfg["decision"]["kv_branching_min_tokens"] = req.kv_branching_min_tokens
+
+        # Tier 1 LUMEN Fuser & Tripwires settings
+        if "tier1" not in cfg:
+            cfg["tier1"] = {}
+        if req.w_lumen is not None:
+            cfg["tier1"]["w_lumen"] = req.w_lumen
+        if req.lambda_veto is not None:
+            cfg["tier1"]["lambda_veto"] = req.lambda_veto
+        if req.temperature_llm is not None:
+            cfg["tier1"]["temperature_llm"] = req.temperature_llm
+        if req.entropy_floor is not None:
+            cfg["tier1"]["entropy_floor"] = req.entropy_floor
+        if req.entropy_ceiling is not None:
+            cfg["tier1"]["entropy_ceiling"] = req.entropy_ceiling
+        if req.tier1_confidence_threshold is not None:
+            cfg["tier1"]["confidence_threshold"] = req.tier1_confidence_threshold
+        if req.tier1_entropy_threshold is not None:
+            cfg["tier1"]["entropy_threshold"] = req.tier1_entropy_threshold
+        if req.tier1_margin_threshold is not None:
+            cfg["tier1"]["margin_threshold"] = req.tier1_margin_threshold
+        if req.cartridges is not None:
+            cfg["tier1"]["cartridges"] = req.cartridges
 
         import gc
         import json
@@ -447,11 +604,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                         cal.cot_threshold = float(req.cot_threshold)
                     if req.temperature is not None:
                         cal.temperature = float(req.temperature)
-                    cal_p = resolve_calibration_path(new_engine.model_path)
-                    try:
-                        cal.save(cal_p)
-                    except Exception:
-                        pass
+                    # Calibration on disk remains pristine official baseline (never overwrite)
             try:
                 rel_model = Path(new_engine.model_path).relative_to(PROJECT_ROOT).as_posix()
             except Exception:
@@ -509,6 +662,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
         if not eng and not target_model:
             raise HTTPException(status_code=400, detail="No model loaded and no model_path specified")
 
+        temp_eng = None
         if target_model:
             resolved_p = resolve_model_path(target_model)
             if not eng or Path(eng.model_path).resolve() != resolved_p.resolve():
@@ -519,21 +673,30 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
         else:
             active_eng = eng
 
-        out_path = resolve_calibration_path(active_eng.model_path)
-        data_file = req.data_path if req else None
-        cal, saved_file = calibrate_model(active_eng, calibration_data=data_file, output_path=out_path, verbose=True)
-        active_eng.calibrator = cal
-        update_config_calibration(cal)
+        try:
+            out_path = resolve_calibration_path(active_eng.model_path)
+            data_file = req.data_path if req else None
+            cal, saved_file = calibrate_model(active_eng, calibration_data=data_file, output_path=out_path, verbose=True)
+            active_eng.calibrator = cal
+            update_config_calibration(cal)
 
-        return {
-            "status": "ok",
-            "model": active_eng.model_path,
-            "calibrated_at": saved_file.as_posix(),
-            "temperature": cal.temperature,
-            "temperatures": cal.temperatures,
-            "cot_threshold": cal.cot_threshold,
-            "metadata": cal.metadata,
-        }
+            return {
+                "status": "ok",
+                "model": active_eng.model_path,
+                "calibrated_at": saved_file.as_posix(),
+                "temperature": cal.temperature,
+                "temperatures": cal.temperatures,
+                "cot_threshold": cal.cot_threshold,
+                "metadata": cal.metadata,
+            }
+        finally:
+            if temp_eng is not None:
+                try:
+                    temp_eng.close()
+                except Exception:
+                    pass
+                import gc
+                gc.collect()
 
     # ── Profile management (Deprecated) ─────────────────────────
 
@@ -555,7 +718,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
             detail="Profiles are no longer used. Please set context size directly via /v1/config/switch with n_ctx.",
         )
 
-    # ── Tier -1 Heuristic Rules Endpoints ─────────────────────
+    # ── Tier 0 Heuristic Rules Endpoints ──────────────────────
 
     @app.get("/v1/rules")
     def list_rules() -> dict[str, Any]:
@@ -650,7 +813,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
 
         t0_start_all = time.perf_counter()
 
-        # ── 1. Tier -1: Heuristic Rule Gateway (No model required, < 0.05ms) ───
+        # ── 1. Tier 0: Heuristic Rule Gateway (No model required, < 0.05ms) ───
         rule_match = None
         rule_action = None
         if req.enable_rules:
@@ -659,7 +822,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
             rule_match = rule_gw.evaluate_route(req.context, options_dict)
             rule_action = rule_match.action if rule_match else None
 
-            if rule_action == "DIRECT_EXIT" and rule_match and rule_match.decision:
+            if (rule_action == Tier0Action.DIRECT_EXIT or rule_action == "DIRECT_EXIT") and rule_match and rule_match.decision:
                 win_letter = rule_match.decision
                 win_text = rule_match.decision_text or options_dict.get(win_letter, win_letter)
                 duration_ms = (time.perf_counter() - t0_start_all) * 1000.0
@@ -673,113 +836,55 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                     candidate_letter=win_letter,
                     probabilities={win_text: 1.0},
                     letter_probabilities={win_letter: 1.0},
-                    mode="tier-1_rule_exit",
-                    tier=-1,
+                    mode="tier0_route",
+                    tier=0,
                     escalate=False,
-                    cot_scratchpad=f"Tier -1 Heuristic Exit: [{rule_match.rule_name}] -> DIRECT_EXIT ({rule_match.description})",
+                    cot_scratchpad=f"Tier 0 Route Gateway: [{rule_match.rule_name}] -> DIRECT_EXIT ({rule_match.description})",
                 )
 
-        # ── 2. Handle Case Where LLM Backbone is NOT Loaded ───────────────────
+        # ── 2. Handle Case Where LLM Backbone is NOT Loaded (Pure System 1 LUMEN) ──
         if eng is None:
-            from .tier0 import get_tier0_engine, is_tier0_loaded
-            t0_eng = get_tier0_engine(auto_load=False) if is_tier0_loaded() else None
-            t0_supports_vision = getattr(t0_eng, "supports_vision", False) if t0_eng else False
-            should_run_tier0 = (
-                req.early_exit
-                and (not has_image or t0_supports_vision)
-                and (req.context.strip() or has_image)
-                and (rule_action != "SKIP_TIER0")
-            )
-            if should_run_tier0 and t0_eng is not None:
+            from .tier1_lumen import get_tier1_lumen_engine
+            if req.use_lumen or req.early_exit:
                 try:
-                    t0_s = time.perf_counter()
-                    from .tier0 import (
-                        DEFAULT_TIER0_ENTROPY_THRESHOLD,
-                        DEFAULT_TIER0_LANDMARK_DISTANCE_THRESHOLD,
-                        DEFAULT_TIER0_MARGIN_THRESHOLD,
-                        DEFAULT_TIER0_OOD_THRESHOLD,
-                    )
-                    t_ent = req.tier0_entropy_threshold if req.tier0_entropy_threshold is not None else DEFAULT_TIER0_ENTROPY_THRESHOLD
-                    t_mar = req.tier0_margin_threshold if req.tier0_margin_threshold is not None else DEFAULT_TIER0_MARGIN_THRESHOLD
-                    t_ood = DEFAULT_TIER0_OOD_THRESHOLD
-                    t_dist = (
-                        req.tier0_landmark_distance_threshold
-                        if req.tier0_landmark_distance_threshold is not None
-                        else DEFAULT_TIER0_LANDMARK_DISTANCE_THRESHOLD
-                    )
-
-                    image_input = req.images or req.image or img_path or img_bytes
-                    images_for_t0 = None
-                    if has_image and t0_supports_vision:
-                        if isinstance(image_input, (list, tuple)):
-                            images_for_t0 = list(image_input)
-                        else:
-                            images_for_t0 = [image_input]
-
-                    t0_res = t0_eng.evaluate(
-                        query=req.context.strip(),
-                        candidates=options_dict,
-                        images=images_for_t0,
-                        tau_entropy=t_ent,
-                        tau_margin=t_mar,
-                        tau_ood=t_ood,
-                        delta_ood=t_dist,
-                    )
-                    t0_duration = (time.perf_counter() - t0_s) * 1000.0
-
-                    if t0_res.get("action") == "EXIT_0":
-                        win_letter = t0_res["decision"]
-                        win_text = t0_res.get("decision_text") or options_dict.get(win_letter, "")
-                        conf = t0_res["confidence"]
-                        h_val = t0_res.get("entropy", 0.0)
-                        m_val = t0_res.get("margin", 0.0)
-                        return DecisionResponse(
-                            test_id=req.test_id,
-                            decision=win_letter,
-                            decision_text=win_text,
-                            confidence=conf,
-                            latency_ms=round(t0_duration, 2),
-                            duration_ms=round(t0_duration, 2),
-                            candidate_letter=win_letter,
-                            probabilities=t0_res.get("probabilities"),
-                            letter_probabilities=t0_res.get("letter_probabilities"),
-                            mode="tier0_early_exit",
-                            tier=0,
-                            escalate=False,
-                            cot_scratchpad=f"Tier 0 Early Exit (Markov Absorbing Chain): H={h_val:.3f} < {t_ent}, Margin Δ={m_val:.3f} > {t_mar}. Resolved without LLM autoregression.",
-                            tier0_metrics=t0_res,
-                            image_attached=has_image,
+                    t1_eng = get_tier1_lumen_engine(auto_load=True)
+                    if t1_eng is not None:
+                        t1_s = time.perf_counter()
+                        t1_res = t1_eng.evaluate(
+                            context=req.context.strip(),
+                            options=options_dict,
+                            llm_logits=None,  # Pure System 1
+                            w_lumen=req.w_lumen,
+                            lambda_veto=req.lambda_veto,
+                            temperature_llm=req.temperature_llm,
                         )
-                    else:
-                        esc_reason = t0_res.get("reason", "AMBIGUITY")
-                        print(f"[Tier 0 Escalation] Request escalated from Tier 0 ({esc_reason}), but LLM backbone is not loaded; skipping model query.")
-                        win_letter = t0_res.get("decision", "")
-                        win_text = t0_res.get("decision_text") or options_dict.get(win_letter, "")
-                        total_ms = (time.perf_counter() - t0_start_all) * 1000.0
+                        t1_dur = (time.perf_counter() - t1_s) * 1000.0
+                        win_letter = t1_res["decision"]
+                        win_text = t1_res.get("decision_text") or options_dict.get(win_letter, "")
                         return DecisionResponse(
                             test_id=req.test_id,
                             decision=win_letter,
                             decision_text=win_text,
-                            confidence=t0_res.get("confidence", 0.0),
-                            latency_ms=round(t0_duration, 2),
-                            duration_ms=round(total_ms, 2),
+                            confidence=t1_res["confidence"],
+                            latency_ms=round(t1_dur, 2),
+                            duration_ms=round(t1_dur, 2),
                             candidate_letter=win_letter,
-                            probabilities=t0_res.get("probabilities"),
-                            letter_probabilities=t0_res.get("letter_probabilities"),
-                            mode="tier0_escalated_no_model",
-                            tier=0,
-                            escalate=True,
-                            tier0_escalation_reason=esc_reason,
-                            tier0_metrics=t0_res,
-                            cot_scratchpad=f"[ESCALATE] Tier 0 escalated ({esc_reason}). LLM model is not loaded; model query was not executed.",
+                            probabilities=t1_res.get("probabilities"),
+                            letter_probabilities=t1_res.get("probabilities"),
+                            mode="tier1_lumen_pure_s1",
+                            tier=1,
+                            escalate=False,
+                            cot_scratchpad="Tier 1 Pure System 1 (LUMEN Invariant Engine): 1,000 PoUs + CA Lattice settled without LLM.",
+                            tier1_lumen_metrics=t1_res,
+                            tier0_metrics=t1_res,
                             image_attached=has_image,
                         )
                 except Exception as exc:
-                    print(f"[Tier 0] Evaluation error: {exc}")
+                    print(f"[Tier 1 LUMEN Pure System 1] Evaluation error: {exc}")
 
             raise HTTPException(
                 status_code=400,
-                detail="No model loaded (Tier 0 embedding model skipped or unavailable). Please load a model first.",
+                detail="No model loaded. Please load a model via /v1/models/load first, or enable Tier 1 LUMEN for headless decisions.",
             )
 
 
@@ -801,9 +906,33 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                 "cot_threshold": cot_thresh,
                 "cyclic_debias": req.cyclic_debias,
                 "enable_rules": req.enable_rules,
+                "use_lumen": req.use_lumen,
                 "include_evidence": req.include_evidence,
                 "test_id": req.test_id,
             }
+            # Fuser & Tier 1 parameters
+            if req.w_lumen is not None:
+                decide_kwargs["w_lumen"] = req.w_lumen
+            if req.lambda_veto is not None:
+                decide_kwargs["lambda_veto"] = req.lambda_veto
+            if req.temperature_llm is not None:
+                decide_kwargs["temperature_llm"] = req.temperature_llm
+            if req.entropy_floor is not None:
+                decide_kwargs["entropy_floor"] = req.entropy_floor
+            if req.entropy_ceiling is not None:
+                decide_kwargs["entropy_ceiling"] = req.entropy_ceiling
+            if req.hard_gate_entropy is not None:
+                decide_kwargs["hard_gate_entropy"] = req.hard_gate_entropy
+            if req.tier1_confidence_threshold is not None:
+                decide_kwargs["confidence_threshold"] = req.tier1_confidence_threshold
+            if req.tier1_entropy_threshold is not None:
+                decide_kwargs["tier0_entropy_threshold"] = req.tier1_entropy_threshold
+            elif req.tier0_entropy_threshold is not None:
+                decide_kwargs["tier0_entropy_threshold"] = req.tier0_entropy_threshold
+            if req.tier1_margin_threshold is not None:
+                decide_kwargs["tier0_margin_threshold"] = req.tier1_margin_threshold
+            elif req.tier0_margin_threshold is not None:
+                decide_kwargs["tier0_margin_threshold"] = req.tier0_margin_threshold
             if req.kv_branching is not None:
                 decide_kwargs["kv_branching"] = req.kv_branching
             if req.kv_branching_min_tokens is not None:
@@ -866,55 +995,34 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
     @app.post("/api/classify", response_model=ClassifyResponse)
     def classify_query(req: ClassifyRequest) -> ClassifyResponse:
         """Classify a query against candidate categories via Tier 0 Early Exit or Tier 1 escalation."""
-        from .tier0 import get_tier0_engine, is_tier0_loaded
+        from .tier1_lumen import get_tier1_lumen_engine, is_tier1_lumen_loaded
         eng = _engine()
         t0 = time.perf_counter()
 
-        if req.early_exit and is_tier0_loaded():
+        if req.early_exit and eng is None:
             try:
-                t0_eng = get_tier0_engine(auto_load=False)
-                if t0_eng:
-                    t0_res = t0_eng.evaluate(
-                        query=req.text,
-                        candidates=req.candidates,
-                        tau_entropy=req.tau_entropy,
-                        tau_margin=req.tau_margin,
-                        tau_ood=req.tau_ood,
-                        delta_ood=req.delta_ood,
-                        force_tier0=req.force_tier0,
-                        enforce_manifold_health=(eng is not None),
+                t1_eng = get_tier1_lumen_engine(auto_load=True)
+                if t1_eng is not None:
+                    options_map = {chr(ord('A') + i): c for i, c in enumerate(req.candidates)}
+                    t1_res = t1_eng.evaluate(
+                        context=req.text,
+                        options=options_map,
                     )
-                    if t0_res.get("action") == "EXIT_0":
-                        return ClassifyResponse(
-                            tier=0,
-                            decision=t0_res.get("decision_text") or t0_res.get("decision"),
-                            confidence=t0_res["confidence"],
-                            latency_ms=t0_res["latency_ms"],
-                            mode="tier0_early_exit",
-                            escalated_from_tier0=False,
-                            tier0_reason=None,
-                            probabilities=t0_res.get("probabilities"),
-                            entropy=t0_res.get("entropy"),
-                            margin=t0_res.get("margin"),
-                        )
-                    if eng is None:
-                        esc_reason = t0_res.get("reason", "AMBIGUITY")
-                        print(f"[Tier 0 Escalation] Classify request escalated ({esc_reason}), but LLM backbone is not loaded; skipping model query.")
-                        tot_ms = (time.perf_counter() - t0) * 1000.0
-                        return ClassifyResponse(
-                            tier=0,
-                            decision=t0_res.get("decision_text") or t0_res.get("decision") or "",
-                            confidence=t0_res.get("confidence", 0.0),
-                            latency_ms=round(tot_ms, 2),
-                            mode="tier0_escalated_no_model",
-                            escalated_from_tier0=True,
-                            tier0_reason=esc_reason,
-                            probabilities=t0_res.get("probabilities"),
-                            entropy=t0_res.get("entropy"),
-                            margin=t0_res.get("margin"),
-                        )
+                    tot_ms = (time.perf_counter() - t0) * 1000.0
+                    return ClassifyResponse(
+                        tier=1,
+                        decision=t1_res.get("decision_text") or t1_res.get("decision", ""),
+                        confidence=t1_res.get("confidence", 0.0),
+                        latency_ms=round(tot_ms, 2),
+                        mode="tier1_lumen_pure_s1",
+                        escalated_from_tier0=False,
+                        tier0_reason=None,
+                        probabilities=t1_res.get("probabilities"),
+                        entropy=t1_res.get("entropy"),
+                        margin=t1_res.get("margin"),
+                    )
             except Exception as exc:
-                print(f"[Tier 0] Evaluation error: {exc}")
+                print(f"[Tier 1 LUMEN Classify] error: {exc}")
 
         eng_req = _require_engine()
         try:
@@ -933,116 +1041,281 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.get("/v1/tier0/models")
-    def list_tier0_models() -> dict[str, Any]:
-        """List available embedding models discovered across models/embeddings and models directories."""
-        models = scan_embedding_models()
-        return {
-            "models": models,
-            "count": len(models),
-        }
-
     @app.get("/v1/tier0/status")
     def tier0_status() -> dict[str, Any]:
-        """Return Tier 0 Early Exit engine status, dimension, and topological landmark counts."""
-        from .tier0 import DEFAULT_MIN_MANIFOLD_LANDMARKS, get_tier0_engine, is_tier0_loaded
+        """Return Tier 0 Static Rules & Gateway status."""
+        from .rules import get_rule_gateway
+        gw = get_rule_gateway()
+        rules_list = [r.to_dict() for r in gw.rules]
+        return {
+            "tier": 0,
+            "status": "ready",
+            "role": "Static Rules & Heuristic Route Gateway",
+            "rules_count": len(rules_list),
+            "active_file": gw.active_file,
+            "available_files": gw.list_rule_files(),
+            "latency": "< 50 us",
+            "rules": rules_list,
+        }
+
+    @app.get("/v1/tier1/status")
+    def tier1_status() -> dict[str, Any]:
+        """Return Tier 1 LUMEN Neuro-Symbolic Invariant Engine status."""
+        from .tier1_lumen import is_tier1_lumen_loaded, get_tier1_lumen_engine
+        loaded = is_tier1_lumen_loaded()
+        eng = get_tier1_lumen_engine(auto_load=False) if loaded else None
+        loaded_carts = eng.get_loaded_cartridges() if (loaded and eng is not None) else []
+        
+        cfg = _load_llm_config() or {}
+        t1_cfg = cfg.get("tier1", {})
+
+        return {
+            "tier": 1,
+            "name": "LUMEN + Gemma 4 Invariant Engine",
+            "status": "ready" if loaded else "idle",
+            "loaded": loaded,
+            "compulsory": True,
+            "device": getattr(eng, "device", "cuda"),
+            "pous_count": 1000,
+            "ca_lattice_ticks": 5,
+            "amc_landmarks": 100,
+            "cartridges_count": len(loaded_carts),
+            "loaded_cartridges": [c["id"] for c in loaded_carts],
+            "loaded_cartridges_detail": loaded_carts,
+            "fuser": {
+                "w_lumen": float(t1_cfg.get("w_lumen", getattr(getattr(eng, "fuser", None), "w_lumen", 2.0))),
+                "lambda_veto": float(t1_cfg.get("lambda_veto", getattr(getattr(eng, "fuser", None), "lambda_veto", 100.0))),
+                "temperature_llm": float(t1_cfg.get("temperature_llm", getattr(getattr(eng, "fuser", None), "temperature_llm", 4.1451))),
+                "entropy_floor": float(t1_cfg.get("entropy_floor", getattr(getattr(eng, "fuser", None), "entropy_floor", 0.05))),
+                "entropy_ceiling": float(t1_cfg.get("entropy_ceiling", getattr(getattr(eng, "fuser", None), "entropy_ceiling", 0.35))),
+            },
+            "tripwires": {
+                "confidence_threshold": float(t1_cfg.get("confidence_threshold", 0.65)),
+                "entropy_threshold": float(t1_cfg.get("entropy_threshold", 0.55)),
+                "margin_threshold": float(t1_cfg.get("margin_threshold", 0.20)),
+            },
+        }
+
+    @app.get("/v1/tier1/config")
+    def get_tier1_config() -> dict[str, Any]:
+        """Return Tier 1 configuration and FUSER parameters."""
         eng = _engine()
-        t0 = None
-        if eng is not None and hasattr(eng, "get_tier0"):
+        cal_p = find_model_calibration_path(eng.model_path if eng else None)
+        cal_data = {}
+        if cal_p and cal_p.is_file():
             try:
-                t0 = eng.get_tier0(auto_load=False)
+                cal_data = json.loads(cal_p.read_text(encoding="utf-8"))
             except Exception:
-                t0 = None
-
-        if t0 is None and is_tier0_loaded():
-            try:
-                t0 = get_tier0_engine(auto_load=False)
-            except Exception:
-                t0 = None
-
-        if t0 is None:
-            return {
-                "status": "not_loaded",
-                "available": False,
-                "loaded": False,
-                "dimension": 768,
-                "landmarks_count": 0,
-                "manifold_healthy": False,
-                "min_required_landmarks": DEFAULT_MIN_MANIFOLD_LANDMARKS,
+                pass
+        cfg = _load_llm_config() or {}
+        t1_cfg = cfg.get("tier1", {})
+        return {
+            "status": "ok",
+            "tier1": {
+                "w_lumen": float(cal_data.get("w_lumen", t1_cfg.get("w_lumen", 2.59))),
+                "lambda_veto": float(cal_data.get("lambda_veto", t1_cfg.get("lambda_veto", 100.0))),
+                "temperature_llm": float(cal_data.get("temperature_llm", t1_cfg.get("temperature_llm", 1.45))),
+                "entropy_floor": float(cal_data.get("entropy_floor", t1_cfg.get("entropy_floor", 0.05))),
+                "entropy_ceiling": float(cal_data.get("entropy_ceiling", t1_cfg.get("entropy_ceiling", 0.55))),
+                "hard_gate_entropy": float(cal_data.get("hard_gate_entropy", t1_cfg.get("hard_gate_entropy", 0.32))),
+                "confidence_threshold": float(t1_cfg.get("confidence_threshold", 0.65)),
+                "entropy_threshold": float(t1_cfg.get("entropy_threshold", 0.55)),
+                "margin_threshold": float(t1_cfg.get("margin_threshold", 0.20)),
+                "cartridges": t1_cfg.get("cartridges", []),
             }
-        try:
-            m_count = int(getattr(t0, "M", 0))
-            return {
-                "status": "ready",
-                "available": True,
-                "loaded": True,
-                "device": getattr(t0, "device", "cpu"),
-                "model_path": getattr(t0, "model_path", None),
-                "model_name": getattr(t0, "model_name", None),
-                "dimension": getattr(t0, "dim", 768),
-                "backend": getattr(t0, "backend", "transformers"),
-                "enable_vision": getattr(t0, "enable_vision", True),
-                "enable_audio": getattr(t0, "enable_audio", True),
-                "supports_vision": getattr(t0, "supports_vision", False),
-                "supports_audio": getattr(t0, "supports_audio", False),
-                "modalities": getattr(t0, "modalities", ["text"]),
-                "landmarks_count": m_count,
-                "manifold_healthy": m_count >= DEFAULT_MIN_MANIFOLD_LANDMARKS,
-                "min_required_landmarks": DEFAULT_MIN_MANIFOLD_LANDMARKS,
-                "classes": getattr(t0, "classes", []),
-                "tau_entropy_default": 0.65,
-                "tau_margin_default": 0.25,
-            }
-        except Exception as exc:
-            return {"status": "error", "available": False, "loaded": False, "error": str(exc)}
+        }
 
-    @app.post("/v1/tier0/load")
-    def load_tier0(req: LoadTier0Request | None = None) -> dict[str, Any]:
-        """Explicitly load or switch the Tier 0 Embedding model."""
-        from .tier0 import DEFAULT_MIN_MANIFOLD_LANDMARKS, load_tier0_engine
+    @app.post("/v1/tier1/config")
+    def update_tier1_config(req: Tier1ConfigRequest) -> dict[str, Any]:
+        """Update Tier 1 configuration and FUSER parameters and persist to llm_config.json."""
+        cfg = _load_llm_config() or {}
+        if "tier1" not in cfg:
+            cfg["tier1"] = {}
+        t1 = cfg["tier1"]
+        if req.w_lumen is not None:
+            t1["w_lumen"] = req.w_lumen
+        if req.lambda_veto is not None:
+            t1["lambda_veto"] = req.lambda_veto
+        if req.temperature_llm is not None:
+            t1["temperature_llm"] = req.temperature_llm
+        if req.entropy_floor is not None:
+            t1["entropy_floor"] = req.entropy_floor
+        if req.entropy_ceiling is not None:
+            t1["entropy_ceiling"] = req.entropy_ceiling
+        if req.hard_gate_entropy is not None:
+            t1["hard_gate_entropy"] = req.hard_gate_entropy
+        if req.confidence_threshold is not None:
+            t1["confidence_threshold"] = req.confidence_threshold
+        if req.entropy_threshold is not None:
+            t1["entropy_threshold"] = req.entropy_threshold
+        if req.margin_threshold is not None:
+            t1["margin_threshold"] = req.margin_threshold
+        if req.cartridges is not None:
+            t1["cartridges"] = req.cartridges
+
+        with open(_LLM_CONFIG_PATH, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+
+        from .tier1_lumen import is_tier1_lumen_loaded, get_tier1_lumen_engine
+        if is_tier1_lumen_loaded():
+            eng = get_tier1_lumen_engine(auto_load=False)
+            if eng and getattr(eng, "fuser", None):
+                if req.w_lumen is not None:
+                    if hasattr(eng.fuser, "raw_w_lumen"):
+                        eng.fuser.raw_w_lumen.data.fill_(float(req.w_lumen))
+                    else:
+                        try:
+                            eng.fuser.w_lumen = float(req.w_lumen)
+                        except Exception:
+                            pass
+                if req.lambda_veto is not None:
+                    eng.fuser.lambda_veto = float(req.lambda_veto)
+                if req.temperature_llm is not None:
+                    if hasattr(eng.fuser, "log_t_llm"):
+                        import math
+                        eng.fuser.log_t_llm.data.fill_(math.log(max(float(req.temperature_llm), 1e-4)))
+                    else:
+                        try:
+                            eng.fuser.temperature_llm = float(req.temperature_llm)
+                        except Exception:
+                            pass
+
+        return {"status": "ok", "tier1": t1, "config": t1}
+
+    @app.post("/v1/tier1/load")
+    def load_tier1(req: LoadTier0Request | None = None) -> dict[str, Any]:
+        """Explicitly load the Tier 1 LUMEN engine."""
+        from .tier1_lumen import load_tier1_lumen_engine
         try:
-            m_path = req.model_path if req else None
-            dev = req.device if req else None
-            v = req.vision if req and req.vision is not None else True
-            a = req.audio if req and req.audio is not None else True
-            t0 = load_tier0_engine(model_path=m_path, device=dev, enable_vision=v, enable_audio=a)
-            eng = _engine()
-            if eng is not None:
-                eng.tier0 = t0
-            m_count = int(getattr(t0, "M", 0))
+            eng = load_tier1_lumen_engine(device=req.device if req else None)
             return {
                 "status": "ok",
                 "loaded": True,
-                "device": t0.device,
-                "model_path": getattr(t0, "model_path", None),
-                "model_name": getattr(t0, "model_name", None),
-                "dimension": getattr(t0, "dim", 768),
-                "backend": getattr(t0, "backend", "transformers"),
-                "enable_vision": getattr(t0, "enable_vision", True),
-                "enable_audio": getattr(t0, "enable_audio", True),
-                "supports_vision": getattr(t0, "supports_vision", False),
-                "supports_audio": getattr(t0, "supports_audio", False),
-                "modalities": getattr(t0, "modalities", ["text"]),
-                "landmarks_count": m_count,
-                "manifold_healthy": m_count >= DEFAULT_MIN_MANIFOLD_LANDMARKS,
-                "min_required_landmarks": DEFAULT_MIN_MANIFOLD_LANDMARKS,
-                "classes": t0.classes,
+                "device": eng.device,
+                "loaded_cartridges": [c["id"] for c in eng.get_loaded_cartridges()],
             }
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Failed to load Tier 0 Embedding model: {exc}")
+            raise HTTPException(status_code=500, detail=f"Failed to load Tier 1 LUMEN: {exc}")
+
+    @app.post("/v1/tier1/unload")
+    def unload_tier1() -> dict[str, Any]:
+        """Unload the Tier 1 LUMEN engine from memory."""
+        from .tier1_lumen import unload_tier1_lumen_engine
+        unload_tier1_lumen_engine()
+        return {"status": "ok", "loaded": False}
+
+    # ── Dynamic LUMEN Domain Cartridges API ───────────────────
+
+    @app.get("/v1/tier1/cartridges")
+    @app.get("/v1/cartridges")
+    def list_cartridges_endpoint() -> dict[str, Any]:
+        """List all available LUMEN domain cartridges and their loaded state."""
+        from .tier1_lumen import list_lumen_cartridges, get_loaded_lumen_cartridges, is_tier1_lumen_loaded
+        try:
+            available = list_lumen_cartridges(auto_load_engine=False)
+            loaded = get_loaded_lumen_cartridges() if is_tier1_lumen_loaded() else []
+
+            for c in available:
+                cid = c.get("id")
+                if cid and not c.get("cover_image") and (c.get("files") or {}).get("cartridge_jpg"):
+                    c["cover_image"] = f"/v1/tier1/cartridges/{cid}/image"
+
+            return {
+                "status": "ok",
+                "available_count": len(available),
+                "loaded_count": len(loaded),
+                "loaded_ids": [c["id"] for c in loaded],
+                "active_cartridges": [c["id"] for c in loaded],
+                "cartridges": available,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to list LUMEN cartridges: {exc}")
+
+    @app.post("/v1/tier1/cartridges/load")
+    @app.post("/v1/cartridges/load")
+    def load_cartridge_endpoint(req: CartridgeLoadRequest) -> dict[str, Any]:
+        """Dynamically load a LUMEN domain cartridge (or all available cartridges) into Tier 1."""
+        from .tier1_lumen import get_tier1_lumen_engine, load_lumen_cartridge
+        try:
+            eng = get_tier1_lumen_engine(auto_load=True)
+            if eng is None:
+                raise RuntimeError("Tier 1 LUMEN engine could not be initialized.")
+            if req.all:
+                for c in eng.list_cartridges():
+                    eng.load_cartridge(c["id"])
+                loaded = eng.get_loaded_cartridges()
+                loaded_ids = [c["id"] for c in loaded]
+                return {
+                    "status": "ok",
+                    "loaded_ids": loaded_ids,
+                    "active_cartridges": loaded_ids,
+                    "loaded_cartridges": loaded,
+                }
+            target = req.cartridge_id or req.path
+            if not target:
+                raise HTTPException(status_code=400, detail="Provide 'cartridge_id', 'path', or 'all=true'.")
+            status = load_lumen_cartridge(target)
+            loaded = eng.get_loaded_cartridges()
+            loaded_ids = [c["id"] for c in loaded]
+            return {
+                "status": "ok",
+                "cartridge": status,
+                "loaded_ids": loaded_ids,
+                "active_cartridges": loaded_ids,
+                "loaded_cartridges": loaded,
+            }
+        except HTTPException:
+            raise
+        except FileNotFoundError as fnf:
+            raise HTTPException(status_code=404, detail=str(fnf))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to load cartridge: {exc}")
+
+    @app.post("/v1/tier1/cartridges/unload")
+    @app.post("/v1/cartridges/unload")
+    def unload_cartridge_endpoint(req: CartridgeUnloadRequest) -> dict[str, Any]:
+        """Dynamically unload a specific LUMEN domain cartridge or all cartridges."""
+        from .tier1_lumen import unload_lumen_cartridge, unload_all_lumen_cartridges
+        try:
+            if req.all:
+                res = unload_all_lumen_cartridges()
+                res["active_cartridges"] = res.get("loaded_ids", [])
+                return {"status": "ok", **res}
+            if not req.cartridge_id:
+                raise HTTPException(status_code=400, detail="Provide 'cartridge_id' or 'all=true'.")
+            res = unload_lumen_cartridge(req.cartridge_id)
+            res["active_cartridges"] = res.get("loaded_ids", [])
+            return {"status": "ok", **res}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to unload cartridge: {exc}")
+
+    @app.get("/v1/tier1/cartridges/{cartridge_id}/image")
+    @app.get("/v1/cartridges/{cartridge_id}/image")
+    def get_cartridge_image(cartridge_id: str):
+        """Serve the cartridge badge artwork (`cartridge.jpg`)."""
+        from .tier1_lumen import list_lumen_cartridges
+        for c in list_lumen_cartridges(auto_load_engine=False):
+            if c.get("id") == cartridge_id:
+                img_path = Path(c["cartridge_dir"]) / "cartridge.jpg"
+                if img_path.is_file():
+                    return FileResponse(str(img_path), media_type="image/jpeg")
+        raise HTTPException(status_code=404, detail=f"Cartridge image not found for '{cartridge_id}'")
+
+    # Compatibility aliases for legacy Tier 0 endpoints
+    @app.get("/v1/tier0/models")
+    def list_tier0_models() -> dict[str, Any]:
+        return {"models": scan_embedding_models(), "count": len(scan_embedding_models())}
+
+    @app.post("/v1/tier0/load")
+    def load_tier0_compat(req: LoadTier0Request | None = None) -> dict[str, Any]:
+        return load_tier1(req)
 
     @app.post("/v1/tier0/unload")
-    def unload_tier0() -> dict[str, Any]:
-        """Unload the Tier 0 Embedding model from memory."""
-        from .tier0 import unload_tier0_engine
-        try:
-            unload_tier0_engine()
-            eng = _engine()
-            if eng is not None:
-                eng.tier0 = None
-            return {"status": "ok", "loaded": False}
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Failed to unload Tier 0: {exc}")
+    def unload_tier0_compat() -> dict[str, Any]:
+        return unload_tier1()
 
 
     # ── JevBench / TypeSafe wire format endpoints ─────────────
@@ -1160,16 +1433,26 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
     # ── Traditional Autoregressive Generation & Chat API ──────
 
     @app.post("/v1/chat/completions")
+    @app.post("/v1/chat/completions_stream")
     @app.post("/api/chat")
     def chat_completions(req: ChatCompletionRequest):
         """
         OpenAI-compatible chat completion endpoint.
         Uses the shared LLM in VRAM for autoregressive text/JSON generation.
+        Supports optional LUMEN Cognitive Invariant constraints and active cartridges via use_lumen=True.
         """
         eng = _require_engine()
-        msg_dicts = [m.model_dump() for m in req.messages]
+        if req.messages:
+            msg_dicts = [m.model_dump() for m in req.messages]
+        elif req.prompt:
+            msg_dicts = [{"role": "user", "content": req.prompt}]
+        else:
+            raise HTTPException(status_code=400, detail="Must provide either 'messages' or 'prompt'.")
 
-        if req.stream:
+        # Automatically stream if requested or if called on completions_stream
+        is_stream = req.stream
+
+        if is_stream:
             def event_generator():
                 gen = eng.stream_chat_completion(
                     messages=msg_dicts,
@@ -1178,6 +1461,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                     max_tokens=req.max_tokens,
                     response_format=req.response_format,
                     stop=req.stop,
+                    use_lumen=req.use_lumen,
                 )
                 try:
                     for chunk in gen:
@@ -1203,6 +1487,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                     max_tokens=req.max_tokens,
                     response_format=req.response_format,
                     stop=req.stop,
+                    use_lumen=req.use_lumen,
                 )
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc))
@@ -1241,6 +1526,7 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                     top_p=req.top_p,
                     max_tokens=req.max_tokens,
                     response_format=response_format,
+                    use_lumen=req.use_lumen,
                 )
                 try:
                     for chunk in gen:
@@ -1267,14 +1553,18 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
                     top_p=req.top_p,
                     max_tokens=req.max_tokens,
                     response_format=response_format,
+                    use_lumen=req.use_lumen,
                 )
                 choice = res.get("choices", [{}])[0]
                 text = choice.get("message", {}).get("content", "")
-                return {
+                out: dict[str, Any] = {
                     "text": text,
                     "usage": res.get("usage", {}),
                     "model": res.get("model", getattr(eng, "model_path", "")),
                 }
+                if res.get("lumen_telemetry") is not None:
+                    out["lumen_telemetry"] = res["lumen_telemetry"]
+                return out
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc))
 
@@ -1291,6 +1581,20 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
         cal_temps = {}
         cal_meta = None
         cal_path = None
+        cal_data: dict[str, Any] = {}
+
+        # Locate calibration json on disk (e.g. models/.../model-calibration.json)
+        model_p = eng.model_path if eng else None
+        p = find_model_calibration_path(model_p)
+        if p and p.is_file():
+            try:
+                cal_data = json.loads(p.read_text(encoding="utf-8"))
+                try:
+                    cal_path = p.relative_to(PROJECT_ROOT).as_posix()
+                except Exception:
+                    cal_path = str(p)
+            except Exception:
+                pass
 
         if cal is not None:
             cal_temp = cal.temperature
@@ -1298,24 +1602,24 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
             cal_meta = cal.metadata
             if cal.cot_threshold is not None:
                 cot_thresh = float(cal.cot_threshold)
-            if cal.metadata.get("calibration_path"):
+            elif cal_data.get("cot_threshold") is not None:
+                cot_thresh = float(cal_data["cot_threshold"])
+            if not cal_path and cal.metadata.get("calibration_path"):
                 cal_path = cal.metadata.get("calibration_path")
-        elif eng and eng.model_path:
-            p = find_model_calibration_path(eng.model_path)
-            if p and p.is_file():
-                try:
-                    cal_data = json.loads(p.read_text(encoding="utf-8"))
-                    cal_temp = cal_data.get("temperature")
-                    cal_temps = cal_data.get("temperatures") or cal_data.get("cardinality_temperatures") or {}
-                    cal_meta = cal_data.get("metadata", {})
-                    if cal_data.get("cot_threshold") is not None:
-                        cot_thresh = float(cal_data.get("cot_threshold"))
-                    cal_path = p.relative_to(PROJECT_ROOT).as_posix()
-                except Exception:
-                    pass
+        elif cal_data:
+            cal_temp = cal_data.get("temperature")
+            cal_temps = cal_data.get("temperatures") or cal_data.get("cardinality_temperatures") or {}
+            cal_meta = cal_data.get("metadata", {})
+            if cal_data.get("cot_threshold") is not None:
+                cot_thresh = float(cal_data["cot_threshold"])
         else:
             if "cot_threshold" in decision_cfg:
                 cot_thresh = float(decision_cfg["cot_threshold"])
+
+        if cal_temp is None and "temperature" in cal_data:
+            cal_temp = cal_data.get("temperature")
+        if not cal_meta and "metadata" in cal_data:
+            cal_meta = cal_data.get("metadata", {})
 
         if cot_thresh <= 0.0:
             policy = "fast_path"
@@ -1336,11 +1640,28 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
             else:
                 kv_cache_str = "F16"
 
+        t1_cfg = cfg.get("tier1", {})
+
         return {
             "routing_policy": policy,
             "balanced_threshold": cot_thresh,
             "cot_threshold": cot_thresh,
-            "early_exit": bool(decision_cfg.get("early_exit", True)),
+            "early_exit": bool(decision_cfg.get("early_exit", False)),
+            "enable_rules": True,
+            "use_lumen": True,
+            # Tier 1 FUSER and Tripwire Settings (calibrated defaults from model-calibration.json)
+            "w_lumen": float(cal_data.get("w_lumen", t1_cfg.get("w_lumen", 2.59))),
+            "lambda_veto": float(cal_data.get("lambda_veto", t1_cfg.get("lambda_veto", 100.0))),
+            "temperature_llm": float(cal_data.get("temperature_llm", t1_cfg.get("temperature_llm", 1.45))),
+            "entropy_floor": float(cal_data.get("entropy_floor", t1_cfg.get("entropy_floor", 0.05))),
+            "entropy_ceiling": float(cal_data.get("entropy_ceiling", t1_cfg.get("entropy_ceiling", 0.55))),
+            "hard_gate_entropy": float(cal_data.get("hard_gate_entropy", t1_cfg.get("hard_gate_entropy", 0.32))),
+            "tier1_confidence_threshold": float(t1_cfg.get("confidence_threshold", 0.65)),
+            "tier1_entropy_threshold": float(t1_cfg.get("entropy_threshold", 0.55)),
+            "tier1_margin_threshold": float(t1_cfg.get("margin_threshold", 0.20)),
+            "active_cartridges": t1_cfg.get("cartridges", []),
+            "temperature": float(cal_data.get("temperature", cal_temp if cal_temp is not None else 4.6045)),
+            # Tier 2 CoT
             "tier0_entropy_threshold": float(decision_cfg.get("tier0_entropy_threshold", 0.65)),
             "tier0_margin_threshold": float(decision_cfg.get("tier0_margin_threshold", 0.25)),
             "tier0_landmark_distance_threshold": float(decision_cfg.get("tier0_landmark_distance_threshold", 0.22)),
@@ -1393,6 +1714,8 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
 
     @app.get("/chat", include_in_schema=False)
     @app.get("/chat.html", include_in_schema=False)
+    @app.get("/web_dashboard_chat.html", include_in_schema=False)
+    @app.get("/ui/web_dashboard_chat.html", include_in_schema=False)
     def chat_redirect():
         return RedirectResponse(url="/ui/chat.html")
 
@@ -1400,21 +1723,26 @@ def build_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
     return app
 
 
-class _LazyApp:
-    def __init__(self) -> None:
-        self._app: FastAPI | None = None
-
-    def _resolve(self) -> FastAPI:
-        if self._app is None:
-            self._app = create_app(None)
-        return self._app
-
-    async def __call__(self, scope, receive, send) -> None:
-        await self._resolve()(scope, receive, send)
-
-
 def create_app(engine: GemmaDecisionEngine | None = None) -> FastAPI:
     return build_app(engine)
 
 
-app = _LazyApp()
+app = create_app(None)
+
+
+if __name__ == "__main__":
+    import argparse
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Gevva0 Calibrated Decision Engine Server")
+    parser.add_argument("--host", default="127.0.0.1", help="Host to bind to (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="Port to bind to (default: 8000)")
+    parser.add_argument("--reload", action="store_true", help="Enable auto-reload")
+    args = parser.parse_args()
+
+    print(f"Starting Gevva0 v{__version__} on http://{args.host}:{args.port}")
+    if args.reload:
+        uvicorn.run("gevva0.server:app", host=args.host, port=args.port, reload=True)
+    else:
+        uvicorn.run(app, host=args.host, port=args.port)
+

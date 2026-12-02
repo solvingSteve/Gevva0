@@ -24,6 +24,7 @@ dependencies = [
     "torchvision",
     "triton-windows==3.8.0.post29",
     "pygame",
+    "pyarrow>=26.0.1",
 ]
 
 [project.scripts]
@@ -48,6 +49,6 @@ requires = ["uv_build>=0.12.9,<0.13.0"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["vendor/llama_cpp_python", "src"]
 testpaths = ["tests"]
 

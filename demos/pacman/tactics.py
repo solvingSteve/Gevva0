@@ -70,6 +70,7 @@ class RouteOption:
     outs: int = 0
     survive: float = 0.0
     sim_eaten: int = 0
+    clears_level: bool = False
 
     def card(self) -> str:
         """Token-minimal option line fed to the model."""
@@ -86,6 +87,8 @@ class RouteOption:
             extras.append(f"fruit {self.fruit}")
         if self.tunnel:
             extras.append("tunnel")
+        if self.clears_level:
+            extras.append("CLEARS_LEVEL")
         if extras:
             parts.append(" ".join(extras))
         return " | ".join(parts)
@@ -323,14 +326,20 @@ def analyze(game: Game, allow_reverse: bool = True) -> Situation | None:
 
     options = list(candidates)
     revs = [c for c in options if c.reverse]
+    fwd_clears = any(c.clears_level for c in forward)
     if revs:
         best_rev = min(STATUS_RANK[c.status] for c in revs)
-        # reversal is only offered when it is strictly safer than going forward
-        keep_reverse = best_rev < best_fwd
+        # reversal is offered when strictly safer than going forward, or when it uniquely clears the level
+        keep_reverse = best_rev < best_fwd or (not fwd_clears and any(c.clears_level for c in revs))
         if not keep_reverse:
             options = [c for c in options if not c.reverse]
         else:
-            options = [c for c in options if not c.reverse or STATUS_RANK[c.status] < best_fwd]
+            options = [
+                c for c in options
+                if not c.reverse
+                or STATUS_RANK[c.status] < best_fwd
+                or (not fwd_clears and c.clears_level)
+            ]
 
     # PRD 6.4: strip DEADLY routes whenever a survivable route exists
     pruned = []
@@ -364,8 +373,20 @@ def analyze(game: Game, allow_reverse: bool = True) -> Situation | None:
         ghost_lines.append(f"{g.name} {st} {int(d) if d is not None else '?'}t")
 
     eta_ms = dJ / max(speed, 1e-6) * 1000.0
+    targets = game.dots if game.dots else game.energizers
+    endgame_info = ""
+    if game.dots_left <= 15 and targets:
+        best_target = min(targets, key=lambda t: pac_bfs.get(t, 999))
+        dist_to_target = pac_bfs.get(best_target, 999)
+        px, py = pac.tile
+        tx, ty = best_target
+        h_str = "RIGHT" if tx > px else ("LEFT" if tx < px else "")
+        v_str = "BOTTOM" if ty > py else ("TOP" if ty < py else "")
+        sector = f"{v_str}-{h_str}".strip("-") if (v_str or h_str) else "HERE"
+        endgame_info = f" [ENDGAME: target {best_target} {sector} {int(dist_to_target)}t]"
+
     header = (
-        f"Level {game.level} | dots left {game.dots_left} | ghosts {game.mode.upper()} | "
+        f"Level {game.level} | dots left {game.dots_left}{endgame_info} | ghosts {game.mode.upper()} | "
         f"power value {power_value}\n"
         f"Pac-Man heading {DIR_NAMES.get(pac.dir, '?')}, {dJ:.0f} tiles to junction {J[0]},{J[1]}\n"
         f"Ghosts: {', '.join(ghost_lines)}"
@@ -454,7 +475,7 @@ def _score_route(game: Game, threats, name, d, reverse, path, dists, end, speed)
 
     dots = game.dots
     targets = dots if dots else game.energizers
-    opt.path_dots = sum(1 for t in set(path) if t in dots)
+    opt.path_dots = sum(1 for t in set(path) if t in targets)
     near = min((free[t] for t in targets if t in free), default=None)
     opt.near = None if near is None else int(math.ceil(near))
     opt.ahead = sum(1 for t in targets if free.get(t, 999) <= 14)
@@ -489,8 +510,12 @@ def _score_route(game: Game, threats, name, d, reverse, path, dists, end, speed)
     opt.sim_eaten = rr.eaten
     opt.gap = round(min(rr.min_gap, 99.0), 1)
     opt.gap_ghost = gap_ghost
+    opt.clears_level = bool(rr.cleared and not rr.died_on_path)
     if rr.died_on_path:
         opt.status = "DEADLY"
+    elif opt.clears_level:
+        opt.outs = max(opt.outs, 2)
+        opt.status = "SAFE"
     elif rr.outs == 0:
         opt.status = "TRAPPED"
     elif rr.outs <= 1 or rr.min_gap < 2.5:
@@ -509,6 +534,8 @@ def _score_route(game: Game, threats, name, d, reverse, path, dists, end, speed)
 
 def heuristic_utility(o: RouteOption, sit: Situation) -> float:
     u = {"SAFE": 0.0, "TIGHT": -25.0, "TRAPPED": -200.0, "DEADLY": -1000.0}[o.status]
+    if o.clears_level and o.status != "DEADLY":
+        u += 250.0
     if sit.threat_alert:
         u += min(o.outs, 10) * 4.0 + min(o.gap, 10) * 2.0 + min(o.room, 80) * 0.1
     if o.eat:
@@ -520,7 +547,10 @@ def heuristic_utility(o: RouteOption, sit: Situation) -> float:
             u -= 20
     u += 3.0 * o.path_dots + 0.4 * o.ahead
     if o.near is not None:
-        u += max(0, 25 - o.near) * 1.2
+        if o.near <= 20:
+            u += (25 - o.near) * 1.2
+        else:
+            u += 6.0 / (1.0 + 0.05 * (o.near - 20))
     if o.fruit is not None:
         u += max(0, 30 - o.fruit)
     if o.reverse:

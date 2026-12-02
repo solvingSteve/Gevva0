@@ -9,7 +9,7 @@ for play strength:
   * scatter/chase wave schedule with forced reversals
   * Blinky / Pinky / Inky / Clyde targeting (incl. the classic UP overflow bug)
   * red-zone "no UP" tiles, ghost house release by dot counters and idle timer
-  * dot-eating stalls (1 frame per dot, 3 per energizer), fruit, extra life
+  * dot-eating stalls (1 frame per dot, 3 per energizer), fruit (3 lives, no extra lives)
   * 200/400/800/1600 ghost chains, frightened flashing, eyes returning home
 """
 
@@ -148,7 +148,6 @@ class Game:
         self.level = level
         self.time = 0.0
         self.events: list[GameEvent] = []
-        self.extra_life_awarded = False
         self.game_over = False
         self.ghosts_eaten_total = 0
         self.energizers_eaten_total = 0
@@ -568,10 +567,6 @@ class Game:
             self.fruit_timer = 0
             self.score += self.fruit_points
             self._event("fruit", self.fruit_name, self.fruit_points)
-        if not self.extra_life_awarded and self.score >= 10000:
-            self.extra_life_awarded = True
-            self.lives += 1
-            self._event("extra_life", "Bonus Pac-Man at 10,000")
 
     def _start_fright(self):
         self.energizers_eaten_total += 1
